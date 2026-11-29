@@ -6,11 +6,12 @@ with full LTO too.
 
 --- a/scripts/Makefile.autofdo
 +++ b/scripts/Makefile.autofdo
-@@ -20,5 +20,5 @@
+@@ -22,6 +22,6 @@
 -ifdef CONFIG_LTO_CLANG_THIN
 +ifdef CONFIG_LTO_CLANG
    ifdef CLANG_AUTOFDO_PROFILE
      KBUILD_LDFLAGS += --lto-sample-profile=$(CLANG_AUTOFDO_PROFILE)
+     KBUILD_LDFLAGS += --mllvm=-sample-profile-use-profi=false
    endif
 -  KBUILD_LDFLAGS += --mllvm=-enable-fs-discriminator=true --mllvm=-improved-fs-discriminator=true -plugin-opt=thinlto
 +  KBUILD_LDFLAGS += --mllvm=-enable-fs-discriminator=true --mllvm=-improved-fs-discriminator=true
