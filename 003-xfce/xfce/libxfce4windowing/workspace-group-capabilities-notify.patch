@@ -1,0 +1,13 @@
+Drop g_object_notify on a "capabilities" property that XfwWorkspaceGroup never
+installs (GLib-GObject-CRITICAL at every Wayland session start).
+
+--- a/libxfce4windowing/xfw-workspace-group-wayland.c
++++ b/libxfce4windowing/xfw-workspace-group-wayland.c
+@@ -306,7 +306,6 @@ group_capabilities(void *data, struct ext_workspace_group_handle_v1 *wl_group, u
+     group->priv->capabilities = new_capabilities;
+     changed_mask = old_capabilities ^ new_capabilities;
+     if (changed_mask != 0) {
+-        g_object_notify(G_OBJECT(group), "capabilities");
+         g_signal_emit_by_name(group, "capabilities-changed", changed_mask, new_capabilities);
+     }
+ }

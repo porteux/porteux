@@ -37,16 +37,16 @@ usermodmap=$HOME/.Xmodmap
 sysresources=/etc/X11/xinit/.Xresources
 sysmodmap=/etc/X11/xinit/.Xmodmap
 
-[ -f $sysresources ] && xrdb -merge $sysresources
-[ -f $sysmodmap ] && xmodmap $sysmodmap
-[ -f $userresources ] && xrdb -merge $userresources
-[ -f $usermodmap ] && xmodmap $usermodmap
-
 case "$*" in
 	*wayland*|*labwc*)
 		exec $@
 		;;
 	*)
+		[ -f $sysresources ] && xrdb -merge $sysresources
+		[ -f $sysmodmap ] && xmodmap $sysmodmap
+		[ -f $userresources ] && xrdb -merge $userresources
+		[ -f $usermodmap ] && xmodmap $usermodmap
+
 		# xorg sessions in combination with cron only work using dbus-launch
 		exec dbus-launch --sh-syntax --exit-with-session $@
 		;;
