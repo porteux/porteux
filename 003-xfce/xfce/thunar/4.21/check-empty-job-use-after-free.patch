@@ -1,0 +1,40 @@
+Fix heap corruption when changing folder while the "is folder empty" job runs.
+The job now holds a ref on the shared table; the model swaps in a new table.
+
+diff --git a/thunar/thunar-io-jobs.c b/thunar/thunar-io-jobs.c
+index 6636644..347be2b 100644
+--- a/thunar/thunar-io-jobs.c
++++ b/thunar/thunar-io-jobs.c
+@@ -2160,6 +2160,9 @@ thunar_io_jobs_check_empty (GHashTable *map)
+                                           G_TYPE_POINTER, map,
+                                           G_TYPE_POINTER, g_file_map);
+ 
++  g_hash_table_ref (map);
++  g_signal_connect_swapped (job, "finished", G_CALLBACK (g_hash_table_unref), map);
++
+   return job;
+ }
+ 
+diff --git a/thunar/thunar-tree-view-model.c b/thunar/thunar-tree-view-model.c
+index b427e6b..c9f992b 100644
+--- a/thunar/thunar-tree-view-model.c
++++ b/thunar/thunar-tree-view-model.c
+@@ -1851,6 +1851,7 @@ thunar_tree_view_model_set_folder (ThunarTreeViewModel *model,
+ {
+   ThunarTreeViewModel *_model;
+   gchar               *search_query_normalized;
++  GHashTable          *old_files_for_empty_check;
+ 
+   _thunar_return_if_fail (THUNAR_IS_TREE_VIEW_MODEL (model));
+ 
+@@ -1867,7 +1868,9 @@ thunar_tree_view_model_set_folder (ThunarTreeViewModel *model,
+       g_object_unref (model->check_empty_job);
+       model->check_empty_job = NULL;
+     }
+-  g_hash_table_remove_all (model->files_for_empty_check);
++  old_files_for_empty_check = model->files_for_empty_check;
++  model->files_for_empty_check = g_hash_table_new_similar (old_files_for_empty_check);
++  g_hash_table_unref (old_files_for_empty_check);
+ 
+   if (_model->update_search_results_timeout_id != 0)
+     {
