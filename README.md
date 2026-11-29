@@ -60,7 +60,7 @@ Boot times are really fast. LXQt, for instance, can boot in only 3 seconds:
 
 [https://youtu.be/DJd38Nch6rQ](https://youtu.be/DJd38Nch6rQ)
 
-CachyOS, considered the fastest Linux distro, is slower than PorteuX in Geekbench 6:
+CachyOS, considered the fastest Linux distro, is slower than PorteuX in Geekbench 7.1:
 <img width="2583" height="1464" alt="geekbench7.1" src="https://github.com/user-attachments/assets/31617b61-eea8-4d02-9740-e8a7d15cacfb" />
 
 Sources:
