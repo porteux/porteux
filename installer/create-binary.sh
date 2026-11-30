@@ -17,7 +17,7 @@ venv/bin/pip install -q --no-cache-dir --disable-pip-version-check "pyinstaller=
 cat > porteux-installer.spec <<EOF
 a = Analysis(
     ["$SCRIPT_PATH/porteux-installer.py"],
-    hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US"], "module-versions": {"Gtk": "3.0"}}},
+    hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US", "pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja"], "module-versions": {"Gtk": "3.0"}}},
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="porteux-installer", strip=True, upx=False, console=False)

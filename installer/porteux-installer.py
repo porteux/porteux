@@ -54,7 +54,7 @@ SYSLINUX = {
 }
 COMMON_FILES = ["EFI/BOOT/bootx64.efi", "porteux/porteux.cfg"]
 COMMON_SKIP = {"porteux/create-iso.sh"}
-REQUIRED_TOOLS = ["sfdisk", "lsblk", "losetup", "unshare", "blkid", "findmnt", "blockdev", "mount", "umount", "zstd", "cpio"]
+REQUIRED_TOOLS = ["sfdisk", "lsblk", "losetup", "blkid", "findmnt", "blockdev", "mount", "umount", "zstd", "cpio"]
 FAT32_MKFS = [["mkfs.fat", "-F", "32"], ["mkfs.vfat", "-F", "32"]]
 DATA_FS_TYPES = {"ext2", "ext3", "ext4", "xfs", "vfat", "exfat", "ntfs"}
 LINUX_FS_TYPES = {"ext2", "ext3", "ext4", "xfs"}
@@ -131,10 +131,22 @@ def find_tool(candidates):
     return next((cmd for cmd in candidates if shutil.which(cmd[0])), None)
 
 
+def external_env():
+    bundle = getattr(sys, "_MEIPASS", None)
+    if not bundle:
+        return dict(os.environ)
+    env = {}
+    for key, value in os.environ.items():
+        parts = [part for part in value.split(os.pathsep) if bundle not in part]
+        if parts:
+            env[key] = os.pathsep.join(parts)
+    return env
+
+
 def run(cmd, log=None, input=None):
     if log:
         log("$ " + shlex.join(cmd))
-    r = subprocess.run(cmd, input=input, capture_output=True, text=True)
+    r = subprocess.run(cmd, input=input, capture_output=True, text=True, env=external_env())
     output = (r.stdout + r.stderr).strip()
     if log and output:
         log(output)
@@ -239,6 +251,14 @@ def list_disks(excluded):
     return disks
 
 
+def partition_geometry(dev):
+    values = []
+    for field in ("start", "size"):
+        with open(f"/sys/class/block/{os.path.basename(dev)}/{field}") as f:
+            values.append(int(f.read()))
+    return values
+
+
 def probe(dev):
     r = run(["blkid", "-p", "-o", "export", dev])
     info = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
@@ -312,6 +332,9 @@ def analyze_disk(path, source, layout, items):
         if fstype in DATA_FS_TYPES:
             data, data_fs = p, fstype
             break
+    for node in {first["node"], data["node"]}:
+        if mount_targets(node) and not mount_targets(node, writable=True):
+            return None, tr("{dev} is mounted read-only", dev=node)
     boot_bytes, data_bytes = (n + 16 * MIB for n in copy_sizes(items))
     same = data is first
     free, found = inspect(first["node"], "vfat", OLD_BOOT_PATHS + PORTEUX_BOOT_MARKERS)
@@ -368,13 +391,17 @@ def plan_copy(source, layout):
 
 class IsoMount:
     def __init__(self, iso):
-        script = 'mount -o loop,ro "$1" /mnt || exit 1; echo; exec cat > /dev/null'
-        self.helper = subprocess.Popen(["unshare", "-m", "--propagation", "private", "sh", "-c", script, "sh", iso],
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.path = tempfile.mkdtemp(prefix="porteux-iso-")
+        script = ('trap "" INT TERM HUP; mount -o loop,ro "$1" "$2" || exit 1; echo; cat > /dev/null; '
+                  'umount "$2" || umount -l "$2"; rmdir "$2"')
+        self.helper = subprocess.Popen(["sh", "-c", script, "sh", iso, self.path], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       start_new_session=True)
         if self.helper.stdout.readline() != "\n":
             self.helper.wait()
+            with contextlib.suppress(OSError):
+                os.rmdir(self.path)
             raise OSError(self.helper.stderr.read().strip() or tr("mount failed"))
-        self.path = f"/proc/{self.helper.pid}/root/mnt"
 
     def close(self):
         self.helper.stdin.close()
@@ -456,7 +483,7 @@ def choose_as_user(user):
 def open_as_user(path):
     user = session_user()
     subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, **(user_env(user) if user else {}))
+                     start_new_session=True, **(user_env(user) if user else {"env": external_env()}))
 
 
 def elevate():
@@ -567,10 +594,22 @@ class Installer(Gtk.Window):
             self.tools_status.set_markup(f"<b>{GLib.markup_escape_text(tr('Missing tools:'))}</b> "
                                          f"{', '.join(self.missing_tools)}")
 
-        self.connect("delete-event", lambda *_: self.busy)
+        self.quit_requested = False
+        self.connect("delete-event", self.on_delete)
         self.connect("destroy", self.on_destroy)
         self.update_state()
         GLib.idle_add(self.load_initial_source, initial_source)
+
+    def on_delete(self, *_):
+        if self.analyzing and not self.busy:
+            self.quit_requested = True
+        return self.busy or self.analyzing
+
+    def request_quit(self):
+        self.quit_requested = True
+        if not self.busy and not self.analyzing:
+            self.destroy()
+        return GLib.SOURCE_CONTINUE
 
     def load_initial_source(self, initial_source):
         if initial_source and initial_source.lower().endswith(".iso"):
@@ -680,6 +719,9 @@ class Installer(Gtk.Window):
         if serial != self.analysis_serial:
             return
         self.analyzing = False
+        if self.quit_requested and not self.busy:
+            self.destroy()
+            return
         self.analysis = analysis
         if analysis:
             text = tr("No formatting needed: /boot and /EFI go to {boot}, /porteux to {data} ({fs}).",
@@ -851,8 +893,12 @@ class Installer(Gtk.Window):
         self.settle()
         for _ in range(40):
             parts = [d["name"] for d in lsblk(disk, "NAME,TYPE") if d["type"] == "part"]
-            if len(parts) >= 2 and all(os.path.exists(p) for p in parts[:2]):
-                return parts[:2]
+            if len(parts) == 2 and all(os.path.exists(p) for p in parts):
+                boot_start, boot_size = partition_geometry(parts[0])
+                data_start = partition_geometry(parts[1])[0]
+                if (boot_start, boot_size) == (BOOT_START_SECTOR, BOOT_SIZE_MIB * 2048) \
+                        and data_start >= boot_start + boot_size:
+                    return parts
             time.sleep(0.5)
         raise InstallError(tr("The new partitions didn't show up. Unplug and plug the drive, then try again."))
 
@@ -1060,6 +1106,11 @@ class Installer(Gtk.Window):
     def finished(self, error, disk):
         self.busy = False
         self.log_file.close()
+        if self.quit_requested:
+            if not error:
+                os.remove(self.log_path)
+            self.destroy()
+            return
         if error:
             self.progress.set_text(tr("Installation failed"))
             text = f"{error}\n\n" + tr("A log was saved to {log}. Do you want to open it?", log=self.log_path)
@@ -1207,6 +1258,10 @@ TRANSLATIONS = {
         "das Laufwerk konnte nicht geprüft werden ({error})", "le disque n'a pas pu être vérifié ({error})",
         "impossibile controllare l'unità ({error})", "не удалось проверить накопитель ({error})",
         "无法检查该磁盘（{error}）", "ドライブを確認できなかった（{error}）"),
+    "{dev} is mounted read-only": (
+        "{dev} está montado como somente leitura", "{dev} está montado como solo lectura",
+        "{dev} ist schreibgeschützt eingehängt", "{dev} est monté en lecture seule", "{dev} è montato in sola lettura",
+        "{dev} смонтирован только для чтения", "{dev} 以只读方式挂载", "{dev} は読み取り専用でマウントされている"),
     "{path} has data": (
         "{path} contém dados", "{path} contiene datos", "{path} enthält Daten", "{path} contient des données",
         "{path} contiene dati", "на {path} есть данные", "{path} 上有数据", "{path} にデータがある"),
@@ -1566,7 +1621,7 @@ def main():
     window = Installer(sys.argv[1] if len(sys.argv) > 1 else None)
     window.show_all()
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal_add(GLib.PRIORITY_DEFAULT, signum, lambda *_: window.destroy() or GLib.SOURCE_REMOVE)
+        signal_add(GLib.PRIORITY_DEFAULT, signum, lambda *_: window.request_quit())
     Gtk.main()
 
 
