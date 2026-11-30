@@ -1,0 +1,140 @@
+Register xfsettingsd through libxfce4session-client instead of the old
+X11-only XfceSMClient, so it registers on Wayland too and xfce4-session
+no longer waits 8 s for it before autostart. Backport of upstream 007ea711.
+
+--- a/meson.build
++++ b/meson.build
+@@ -22,6 +22,7 @@ dependency_versions = {
+   'gtk': '>= 3.24.0',
+   'xfce4': '>= 4.20.0',
+   'libxfce4ui': '>= 4.21.9',
++  'libxfce4session-client': '>= 4.21.2',
+ 
+   'fontconfig': '>= 2.6.0',
+   'inputproto': '>= 2.0.0',
+@@ -53,6 +54,7 @@ gtk = dependency('gtk+-3.0', version: dependency_versions['gtk'])
+ libxfce4kbd = dependency('libxfce4kbd-private-3', version: dependency_versions['libxfce4ui'])
+ libxfce4ui = dependency('libxfce4ui-2', version: dependency_versions['libxfce4ui'])
+ libxfce4util = dependency('libxfce4util-1.0', version: dependency_versions['xfce4'])
++libxfce4session_client = dependency('libxfce4session-client-1', version: dependency_versions['libxfce4session-client'])
+ xfconf = dependency('libxfconf-0', version: dependency_versions['xfce4'])
+ xkbregistry = dependency('xkbregistry', version: dependency_versions['xkbcommon'])
+ 
+--- a/xfsettingsd/main.c
++++ b/xfsettingsd/main.c
+@@ -43,6 +43,7 @@
+ 
+ #include <gio/gio.h>
+ #include <gtk/gtk.h>
++#include <libxfce4session-client/libxfce4session-client.h>
+ #include <libxfce4ui/libxfce4ui.h>
+ #include <libxfce4util/libxfce4util.h>
+ #include <xfconf/xfconf.h>
+@@ -76,8 +77,8 @@ struct t_data_set
+ #ifdef ENABLE_DISPLAY_SETTINGS
+     GObject *displays_helper;
+ #endif
++    XfceSessionClient *sm_client;
+ #ifdef ENABLE_X11
+-    XfceSMClient *sm_client;
+     GObject *pointer_helper;
+     GObject *keyboards_helper;
+     GObject *accessibility_helper;
+@@ -99,6 +100,14 @@ static GOptionEntry option_entries[] = {
+     { NULL }
+ };
+ 
++static gboolean
++session_replaced (void)
++{
++    g_message ("Another instance of xfsettingsd has replaced us; quitting");
++    gtk_main_quit ();
++    return FALSE;
++}
++
+ static void
+ start_xfsettingsd (struct t_data_set *s_data)
+ {
+@@ -134,23 +143,24 @@ start_xfsettingsd (struct t_data_set *s_data)
+     s_data->displays_helper = xfce_displays_helper_new ();
+ #endif
+ 
+-#ifdef ENABLE_X11
+     /* connect to session always, even if we quit below.  this way the
+      * session manager won't wait for us to time out. */
+-    if (GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
++    GError *error = NULL;
++    s_data->sm_client = xfce_session_client_new ();
++    xfce_session_client_set_restart_style (s_data->sm_client, XFCE_SESSION_CLIENT_RESTART_IMMEDIATELY);
++    xfce_session_client_set_desktop_file (s_data->sm_client, XFSETTINGS_DESKTOP_FILE);
++    xfce_session_client_set_priority (s_data->sm_client, 20);
++    g_signal_connect (G_OBJECT (s_data->sm_client), "replaced", G_CALLBACK (session_replaced), NULL);
++    g_signal_connect (G_OBJECT (s_data->sm_client), "quit", G_CALLBACK (gtk_main_quit), NULL);
++    if (!xfce_session_client_connect (s_data->sm_client, &error) && error)
+     {
+-        GError *error = NULL;
+-        s_data->sm_client = xfce_sm_client_get ();
+-        xfce_sm_client_set_restart_style (s_data->sm_client, XFCE_SM_CLIENT_RESTART_IMMEDIATELY);
+-        xfce_sm_client_set_desktop_file (s_data->sm_client, XFSETTINGS_DESKTOP_FILE);
+-        xfce_sm_client_set_priority (s_data->sm_client, 20);
+-        g_signal_connect (G_OBJECT (s_data->sm_client), "quit", G_CALLBACK (gtk_main_quit), NULL);
+-        if (!xfce_sm_client_connect (s_data->sm_client, &error) && error)
+-        {
+-            g_warning ("Failed to connect to session manager: %s", error->message);
+-            g_clear_error (&error);
+-        }
++        g_warning ("Failed to connect to session manager: %s", error->message);
++        g_clear_error (&error);
++    }
+ 
++#ifdef ENABLE_X11
++    if (GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
++    {
+         if (g_getenv ("XFSETTINGSD_NO_CLIPBOARD") == NULL)
+         {
+             s_data->clipboard_daemon = G_OBJECT (xfce_clipboard_manager_new (opt_replace));
+@@ -169,6 +179,13 @@ on_name_lost (GDBusConnection *connection,
+               gpointer user_data)
+ {
+     g_printerr (G_LOG_DOMAIN ": %s\n", "Another instance took over. Leaving...");
++
++    struct t_data_set *s_data = *(struct t_data_set **) user_data;
++    if (s_data->sm_client != NULL)
++    {
++        xfce_session_client_discard (s_data->sm_client);
++    }
++
+     gtk_main_quit ();
+ }
+ 
+@@ -244,9 +261,7 @@ main (gint argc,
+        before we have a chance to fork.
+        g_option_context_add_group (context, gtk_get_option_group (FALSE));
+     */
+-#ifdef ENABLE_X11
+-    g_option_context_add_group (context, xfce_sm_client_get_option_group (argc, argv));
+-#endif
++    g_option_context_add_group (context, xfce_session_client_get_option_group (argc, argv));
+     g_option_context_set_ignore_unknown_options (context, TRUE);
+ 
+     /* parse options */
+@@ -388,9 +403,7 @@ main (gint argc,
+ 
+     xfconf_shutdown ();
+ 
+-#ifdef ENABLE_X11
+     UNREF_GOBJECT (s_data.sm_client);
+-#endif
+ 
+     /* release the dbus name */
+     if (dbus_connection != NULL)
+--- a/xfsettingsd/meson.build
++++ b/xfsettingsd/meson.build
+@@ -146,6 +146,7 @@ executable(
+     libxfce4kbd,
+     libxfce4ui,
+     libxfce4util,
++    libxfce4session_client,
+     xfconf,
+     x11_deps,
+     libnotify,
