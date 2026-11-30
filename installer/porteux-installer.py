@@ -16,6 +16,76 @@ import tempfile
 import threading
 import time
 
+FROZEN = getattr(sys, "frozen", False)
+APP_COMMAND = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
+SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                     "LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES")
+
+
+def elevate():
+    if os.geteuid() == 0 or sys.argv[1:] == ["--choose"] or not shutil.which("pkexec"):
+        return
+    if "XAUTHORITY" not in os.environ and os.path.isfile(os.path.expanduser("~/.Xauthority")):
+        os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
+    env = [f"{k}={os.environ[k]}" for k in SESSION_VARIABLES if k in os.environ]
+    args = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:]]
+    os.execvp("pkexec", ["pkexec", "env", *env, *APP_COMMAND, *args])
+
+
+if __name__ == "__main__":
+    elevate()
+
+
+def session_user():
+    uid = int(os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID") or 0)
+    return pwd.getpwuid(uid) if uid else None
+
+
+def parent_pid(pid):
+    with open(f"/proc/{pid}/stat") as f:
+        return int(f.read().rsplit(")", 1)[1].split()[1])
+
+
+def user_session_env(uid, keys=("DBUS_SESSION_BUS_ADDRESS",)):
+    pids = []
+    pid = os.getppid()
+    try:
+        while pid > 1:
+            pids.append(pid)
+            pid = parent_pid(pid)
+    except (OSError, ValueError, IndexError):
+        pass
+    pids += sorted(int(p) for p in os.listdir("/proc") if p.isdigit())
+    for pid in pids:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if b"=" in v)
+        except OSError:
+            continue
+        if any(k.encode() in env for k in keys):
+            return {k.decode(errors="replace"): v.decode(errors="replace") for k, v in env.items()}
+    return {}
+
+
+def adopt_user_display():
+    user = session_user()
+    if os.geteuid() != 0 or not user:
+        return
+    session = user_session_env(user.pw_uid, ("WAYLAND_DISPLAY", "DISPLAY"))
+    for key in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY"):
+        if key not in os.environ and key in session:
+            os.environ[key] = session[key]
+    xauthority = os.path.join(user.pw_dir, ".Xauthority")
+    if "XAUTHORITY" not in os.environ and os.path.isfile(xauthority):
+        os.environ["XAUTHORITY"] = xauthority
+    os.environ.setdefault("GSETTINGS_BACKEND", "memory")
+    os.environ.setdefault("NO_AT_BRIDGE", "1")
+
+
+adopt_user_display()
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -35,10 +105,6 @@ GUEST_UID = 1000
 GUEST_GID = 100
 DATA_LABEL = "PorteuX"
 BOOT_LABEL = "PORTEUXBOOT"
-FROZEN = getattr(sys, "frozen", False)
-APP_COMMAND = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
-SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-                     "LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES")
 LANGUAGES = ("pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja")
 TEXT = {}
 
@@ -208,11 +274,35 @@ def extract_makeself(run_path, names, target):
 
 
 def disk_of(dev):
-    return {d["name"] for d in lsblk(dev, "NAME,TYPE", "-s") if d["type"] == "disk"}
+    name = os.path.basename(os.path.realpath(dev))
+    node = os.path.realpath(f"/sys/class/block/{name}")
+    if not os.path.exists(node):
+        return set()
+    if os.path.exists(os.path.join(node, "partition")):
+        return {"/dev/" + os.path.basename(os.path.dirname(node))}
+    slaves = os.listdir(os.path.join(node, "slaves")) if os.path.isdir(os.path.join(node, "slaves")) else []
+    if slaves:
+        return set().union(*(disk_of("/dev/" + slave) for slave in slaves))
+    return {"/dev/" + name}
 
 
 def device_of_path(path):
     return run(["findmnt", "-no", "SOURCE", "-T", path]).stdout.strip().split("[")[0]
+
+
+def devices_of_paths(paths):
+    by_id = {}
+    for path in paths:
+        with contextlib.suppress(OSError):
+            by_id.setdefault(os.stat(path).st_dev, path)
+    devices = set()
+    for st_dev, path in by_id.items():
+        block = f"/sys/dev/block/{os.major(st_dev)}:{os.minor(st_dev)}"
+        if os.path.exists(block):
+            devices.add("/dev/" + os.path.basename(os.path.realpath(block)))
+        else:
+            devices.add(device_of_path(path))
+    return devices
 
 
 def system_disks(source):
@@ -232,7 +322,7 @@ def system_disks(source):
             devices.add("/dev/" + os.path.basename(os.path.realpath(block)))
         elif loop.get("back-file"):
             paths.append(loop["back-file"].removesuffix(" (deleted)"))
-    devices.update(device_of_path(p) for p in paths if os.path.exists(p))
+    devices.update(devices_of_paths(paths))
     return set().union(*(disk_of(d) for d in devices if d.startswith("/dev/")))
 
 
@@ -428,39 +518,6 @@ def iso_file_of(path):
     return next((loop.get("back-file") for loop in loop_devices() if loop["name"] == dev), None)
 
 
-def session_user():
-    uid = int(os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID") or 0)
-    return pwd.getpwuid(uid) if uid else None
-
-
-def parent_pid(pid):
-    with open(f"/proc/{pid}/stat") as f:
-        return int(f.read().rsplit(")", 1)[1].split()[1])
-
-
-def user_session_env(uid):
-    pids = []
-    pid = os.getppid()
-    try:
-        while pid > 1:
-            pids.append(pid)
-            pid = parent_pid(pid)
-    except (OSError, ValueError, IndexError):
-        pass
-    pids += sorted(int(p) for p in os.listdir("/proc") if p.isdigit())
-    for pid in pids:
-        try:
-            if os.stat(f"/proc/{pid}").st_uid != uid:
-                continue
-            with open(f"/proc/{pid}/environ", "rb") as f:
-                env = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if b"=" in v)
-        except OSError:
-            continue
-        if b"DBUS_SESSION_BUS_ADDRESS" in env:
-            return {k.decode(errors="replace"): v.decode(errors="replace") for k, v in env.items()}
-    return {}
-
-
 def user_env(user):
     env = {k: os.environ[k] for k in SESSION_VARIABLES if k in os.environ}
     session = user_session_env(user.pw_uid)
@@ -480,26 +537,39 @@ def choose_as_user(user):
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
+PORTAL_THEME_SETTINGS = {
+    "gtk-theme": "gtk-theme-name",
+    "icon-theme": "gtk-icon-theme-name",
+    "font-name": "gtk-font-name",
+    "cursor-theme": "gtk-cursor-theme-name",
+    "cursor-size": "gtk-cursor-theme-size",
+}
+
+
+def apply_user_theme():
+    user = session_user()
+    if not user:
+        return
+    cmd = ["gdbus", "call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop",
+           "--object-path", "/org/freedesktop/portal/desktop", "--method",
+           "org.freedesktop.portal.Settings.ReadAll", "['org.gnome.desktop.interface']"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5, **user_env(user))
+        interface = GLib.Variant.parse(None, r.stdout.strip(), None, None).unpack()[0]["org.gnome.desktop.interface"]
+    except (OSError, GLib.Error, KeyError, IndexError, subprocess.TimeoutExpired):
+        return
+    settings = Gtk.Settings.get_default()
+    for key, name in PORTAL_THEME_SETTINGS.items():
+        if key in interface:
+            settings.set_property(name, interface[key])
+    if "text-scaling-factor" in interface:
+        settings.set_property("gtk-xft-dpi", int(interface["text-scaling-factor"] * 96 * 1024))
+
+
 def open_as_user(path):
     user = session_user()
     subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, **(user_env(user) if user else {"env": external_env()}))
-
-
-def elevate():
-    if os.geteuid() == 0:
-        return
-    if not shutil.which("pkexec"):
-        dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
-                                   text=tr("The installer must run as root."))
-        dialog.format_secondary_text(tr("Run it with sudo or as root."))
-        dialog.run()
-        sys.exit(1)
-    if "XAUTHORITY" not in os.environ and os.path.isfile(os.path.expanduser("~/.Xauthority")):
-        os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
-    env = [f"{k}={os.environ[k]}" for k in SESSION_VARIABLES if k in os.environ]
-    args = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:]]
-    os.execvp("pkexec", ["pkexec", "env", *env, *APP_COMMAND, *args])
 
 
 class Installer(Gtk.Window):
@@ -1616,8 +1686,14 @@ def main():
         if path:
             print(path)
         sys.exit(0 if path else 1)
-    elevate()
+    if os.geteuid() != 0:
+        dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                   text=tr("The installer must run as root."))
+        dialog.format_secondary_text(tr("Run it with sudo or as root."))
+        dialog.run()
+        sys.exit(1)
     os.environ["PATH"] = os.environ.get("PATH", "") + ":/sbin:/usr/sbin:/usr/local/sbin"
+    apply_user_theme()
     window = Installer(sys.argv[1] if len(sys.argv) > 1 else None)
     window.show_all()
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

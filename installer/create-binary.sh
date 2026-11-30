@@ -24,7 +24,7 @@ exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="porteux-installer", strip=T
 EOF
 
 echo "Creating binary..."
-venv/bin/pyinstaller -y --log-level WARN --distpath "$SCRIPT_PATH" --workpath work porteux-installer.spec || { echo "Failed to create binary."; exit 1; }
+venv/bin/pyinstaller -y --log-level ERROR --distpath "$SCRIPT_PATH" --workpath work porteux-installer.spec || { echo "Failed to create binary."; exit 1; }
 chmod 755 "$SCRIPT_PATH/porteux-installer"
 
 echo "Finished successfully: $SCRIPT_PATH/porteux-installer"
