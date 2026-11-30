@@ -15,7 +15,7 @@ cd $TMP
 
 # Select working GNU mirror
 BASE_URL="https://ftp.gnu.org/gnu"
-if ! curl -Is --max-time 5 "$BASE_URL" >/dev/null; then
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
 	BASE_URL="https://mirrors.kernel.org/gnu"
 fi
 

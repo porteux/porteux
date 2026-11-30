@@ -16,7 +16,7 @@ done
 
 cd "$BUILD_PATH" || exit 1
 
-wget -q "https://ftp.gnu.org/gnu/grub/grub-${GRUB_VERSION}.tar.xz" || { echo "Failed to download grub."; exit 1; }
+wget -q "https://ftp.gnu.org/gnu/grub/grub-${GRUB_VERSION}.tar.xz" || wget -q "https://mirrors.kernel.org/gnu/grub/grub-${GRUB_VERSION}.tar.xz" || { echo "Failed to download grub."; exit 1; }
 wget -q "https://mirrors.edge.kernel.org/pub/linux/utils/kbd/kbd-${KBD_VERSION}.tar.xz" || { echo "Failed to download kbd."; exit 1; }
 tar xf grub-${GRUB_VERSION}.tar.xz || exit 1
 tar xf kbd-${KBD_VERSION}.tar.xz kbd-${KBD_VERSION}/data/consolefonts/cp865-8x16.psfu || exit 1
