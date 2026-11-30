@@ -1,0 +1,47 @@
+Drop the real image when dragging it from Firefox, which puts the link around
+the image (e.g. a Wikipedia File: page) in text/uri-list. If Firefox also offers
+application/x-moz-file-promise-url with an http(s) image address, use that.
+
+diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
+index db4da259..ac6d365e 100644
+--- a/src/xfdesktop-file-icon-manager.c
++++ b/src/xfdesktop-file-icon-manager.c
+@@ -348,6 +348,7 @@ static const GtkTargetEntry drop_targets[] = {
+     { XDND_DIRECT_SAVE0_NAME, 0, TARGET_XDND_DIRECT_SAVE0 },
+     { APPLICATION_OCTET_STREAM_NAME, 0, TARGET_APPLICATION_OCTET_STREAM },
+     { NETSCAPE_URL_NAME, 0, TARGET_NETSCAPE_URL, },
++    { "application/x-moz-file-promise-url", 0, TARGET_TEXT_URI_LIST, },
+ };
+ 
+ static XfdesktopClipboardManager *clipboard_manager = NULL;
+@@ -3393,9 +3394,28 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+                 mdata->fmanager->dragged_files = get_dragged_files_for_icons(mdata, context, data);
+                 mdata->fmanager->drag_data_received = TRUE;
+             } else if (info == TARGET_TEXT_URI_LIST) {
+-                gchar *uri_list = g_strndup((gchar *)gtk_selection_data_get_data(data), gtk_selection_data_get_length(data));
+-                mdata->fmanager->dragged_files = xfdesktop_file_utils_file_list_from_string(uri_list);
++                GdkAtom moz = gdk_atom_intern_static_string("application/x-moz-file-promise-url");
++                gboolean is_moz = gtk_selection_data_get_target(data) == moz;
++                gint length = gtk_selection_data_get_length(data);
++                gchar *uri_list = NULL;
++
++                if (!is_moz) {
++                    uri_list = g_strndup((gchar *)gtk_selection_data_get_data(data), length);
++                } else if (length > 0) {
++                    uri_list = g_utf16_to_utf8((const gunichar2 *)gtk_selection_data_get_data(data), length / 2, NULL, NULL, NULL);
++                }
++
++                if (uri_list != NULL && (!is_moz || g_str_has_prefix(uri_list, "http://") || g_str_has_prefix(uri_list, "https://"))) {
++                    g_list_free_full(mdata->fmanager->dragged_files, g_object_unref);
++                    mdata->fmanager->dragged_files = xfdesktop_file_utils_file_list_from_string(uri_list);
++                }
+                 g_free(uri_list);
++
++                if (!is_moz && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(moz)) != NULL) {
++                    gtk_drag_get_data(icon_view, context, moz, time_);
++                    return;
++                }
++
+                 mdata->fmanager->drag_data_received = TRUE;
+             }
+         }

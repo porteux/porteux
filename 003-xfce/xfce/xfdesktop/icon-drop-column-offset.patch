@@ -1,0 +1,14 @@
+Fix icons dropped on an empty desktop slot landing in the wrong column: the
+column offset used the drop row instead of the drop column.
+
+--- a/src/xfdesktop-icon-view.c
++++ b/src/xfdesktop-icon-view.c
+@@ -2540,7 +2540,7 @@
+             } else {
+                 XfdesktopDraggedIcon *first = icon_list->dragged_icons->data;
+                 row_offset = icon_view->drag_drop_row - first->item->row;
+-                col_offset = icon_view->drag_drop_row - first->item->col;
++                col_offset = icon_view->drag_drop_col - first->item->col;
+             }
+             DBG("move offset: (%d, %d)", row_offset, col_offset);
+ 
