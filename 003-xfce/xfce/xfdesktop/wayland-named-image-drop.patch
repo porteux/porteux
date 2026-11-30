@@ -13,7 +13,7 @@ index ee7a63c3..1ebeab5f 100644
  
  struct _XfdesktopFileIconManager
  {
-@@ -3016,6 +3017,62 @@ handle_drag_highlight(XfdesktopIconView *icon_view, gint x, gint y, GdkDragActio
+@@ -3016,6 +3017,63 @@ handle_drag_highlight(XfdesktopIconView *icon_view, gint x, gint y, GdkDragActio
      }
  }
  
@@ -31,7 +31,8 @@ index ee7a63c3..1ebeab5f 100644
 +    g_free(type);
 +
 +    if (filename != NULL
-+        && (strchr(filename, G_DIR_SEPARATOR) != NULL
++        && (filename[0] == '\0'
++            || strchr(filename, G_DIR_SEPARATOR) != NULL
 +            || g_strcmp0(filename, ".") == 0
 +            || g_strcmp0(filename, "..") == 0))
 +    {
@@ -76,7 +77,7 @@ index ee7a63c3..1ebeab5f 100644
  static gboolean
  xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
                                          GdkDragContext *context,
-@@ -3029,7 +3086,7 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+@@ -3029,7 +3087,7 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
      mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
  
      GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
@@ -85,7 +86,7 @@ index ee7a63c3..1ebeab5f 100644
  
      if (mdata->fmanager->icon_on_drop_dest == NULL) {
          // Drag is outside any drop area (e.g. margin around the icon view).
-@@ -3052,7 +3109,8 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+@@ -3052,7 +3110,8 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
              if (icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
                  GdkDragAction action;
                  if (target == gdk_atom_intern_static_string(XDND_DIRECT_SAVE0_NAME)
@@ -95,7 +96,7 @@ index ee7a63c3..1ebeab5f 100644
                  {
                      // Direct save is more or less a "copy" of the data.
                      action = GDK_ACTION_COPY;
-@@ -3122,6 +3180,9 @@ fetch_xds_property(GdkDragContext *context, GdkAtom *out_actual_type) {
+@@ -3122,6 +3181,9 @@ fetch_xds_property(GdkDragContext *context, GdkAtom *out_actual_type) {
  
  static void
  update_xds_property(GdkDragContext *context, GdkAtom type, const gchar *value) {
@@ -105,7 +106,7 @@ index ee7a63c3..1ebeab5f 100644
      gdk_property_change(gdk_drag_context_get_source_window(context),
                          gdk_atom_intern_static_string(XDND_DIRECT_SAVE0_NAME),
                          type,
-@@ -3550,6 +3611,47 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+@@ -3550,6 +3612,47 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
      }
  }
  
@@ -153,7 +154,7 @@ index ee7a63c3..1ebeab5f 100644
  static gboolean
  handle_xdnd_direct_save_drop(MonitorData *mdata, GdkDragContext *context, gint x, gint y) {
      if (!icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
-@@ -3563,27 +3665,7 @@ handle_xdnd_direct_save_drop(MonitorData *mdata, GdkDragContext *context, gint x
+@@ -3563,27 +3666,7 @@ handle_xdnd_direct_save_drop(MonitorData *mdata, GdkDragContext *context, gint x
              // TODO: check charset
  
              if (strchr(filename, G_DIR_SEPARATOR) == NULL) {
@@ -182,7 +183,7 @@ index ee7a63c3..1ebeab5f 100644
  
                  gchar *uri = g_file_get_uri(mdata->fmanager->xdnd_direct_save_destination);
                  update_xds_property(context, actual_type, uri);
-@@ -3613,7 +3695,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+@@ -3613,7 +3696,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
      mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
  
      GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
@@ -191,7 +192,7 @@ index ee7a63c3..1ebeab5f 100644
  
  #ifdef DEBUG_TRACE
      gchar *target_name = gdk_atom_name(target);
-@@ -3644,6 +3726,10 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+@@ -3644,6 +3727,10 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
              && !handle_xdnd_direct_save_drop(mdata, context, x, y))
          {
              return FALSE;

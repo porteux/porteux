@@ -1,0 +1,32 @@
+Show 'Enable Notifications' and 'About' in the indicator menu too (used on Wayland)
+
+diff --git a/src/applet.c b/src/applet.c
+--- a/src/applet.c
++++ b/src/applet.c
+@@ -1682,7 +1682,7 @@
+ 	gtk_widget_set_sensitive (GTK_WIDGET (applet->wwan_enabled_item),
+ 	                          wwan_hw_enabled && is_permission_yes (applet, NM_CLIENT_PERMISSION_ENABLE_DISABLE_WWAN));
+ 
+-	if (!INDICATOR_ENABLED (applet)) {
++	{
+ 		/* Enabled notifications */
+ 		g_signal_handler_block (G_OBJECT (applet->notifications_enabled_item),
+ 			                    applet->notifications_enabled_toggled_id);
+@@ -1808,7 +1808,7 @@
+ 
+ 	nma_menu_add_separator_item (GTK_WIDGET (menu_shell));
+ 
+-	if (!INDICATOR_ENABLED (applet)) {
++	{
+ 		/* Toggle notifications item */
+ 		applet->notifications_enabled_item = gtk_check_menu_item_new_with_mnemonic (_("Enable N_otifications"));
+ 		id = g_signal_connect (applet->notifications_enabled_item,
+@@ -1840,7 +1840,7 @@
+ 	/* Separator */
+ 	nma_menu_add_separator_item (GTK_WIDGET (menu_shell));
+ 
+-	if (!INDICATOR_ENABLED (applet)) {
++	{
+ 		/* About item */
+ 		GtkWidget *menu_item;
+ 

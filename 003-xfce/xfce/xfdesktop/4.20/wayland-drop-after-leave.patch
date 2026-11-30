@@ -1,13 +1,21 @@
 Fix drops on the desktop doing nothing on Wayland: the compositor sends a leave
 after the drop, before the data arrives, and the leave handler wiped the drop
-state. Ignore leaves while a drop waits for its data, and reset a stuck drop
-when the next drag starts.
+state. Ignore leaves while a drop waits for its data, reset a stuck drop when
+the next drag starts, and ignore data that arrives late for an older drag.
 
 diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
-index 600a9f0e..db4da259 100644
+index 544de7a..04512d8 100644
 --- a/src/xfdesktop-file-icon-manager.c
 +++ b/src/xfdesktop-file-icon-manager.c
-@@ -2892,6 +2892,11 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+@@ -120,6 +120,7 @@ struct _XfdesktopFileIconManager
+     GtkTargetList *drop_targets;
+ 
+     gboolean drag_dropped;
++    GdkDragContext *drag_context;
+     gboolean drag_data_received;
+     XfdesktopFileIcon *icon_on_drop_dest;
+     GList *dragged_files;
+@@ -2893,6 +2894,12 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
  {
      TRACE("entering");
  
@@ -16,10 +24,11 @@ index 600a9f0e..db4da259 100644
 +        xfdesktop_file_icon_manager_drag_leave(icon_view, context, time_, mdata);
 +    }
 +
++    mdata->fmanager->drag_context = context;
      mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
  
      GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
-@@ -3272,6 +3277,7 @@ handle_application_octet_stream_drop_data(MonitorData *mdata,
+@@ -3273,6 +3280,7 @@ handle_application_octet_stream_drop_data(MonitorData *mdata,
          // Even though we're not done, we don't need this data anymore, as
          // we've saved what we need in 'xddata'.
          XfdesktopIconView *icon_view = xfdesktop_icon_view_holder_get_icon_view(mdata->holder);
@@ -27,7 +36,18 @@ index 600a9f0e..db4da259 100644
          xfdesktop_file_icon_manager_drag_leave(GTK_WIDGET(icon_view), context, 0, mdata);
      }
  
-@@ -3414,6 +3420,7 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+@@ -3380,6 +3388,10 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+     g_free(target_name);
+ #endif
+ 
++    if (context != mdata->fmanager->drag_context) {
++        return;
++    }
++
+     if (mdata->fmanager->icon_on_drop_dest != NULL) {
+         if (!mdata->fmanager->drag_data_received) {
+             if (info == xfdesktop_icon_view_get_icon_drag_info()
+@@ -3415,6 +3427,7 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
  
              if (done) {
                  gtk_drag_finish(context, success, FALSE, time_);
@@ -35,7 +55,15 @@ index 600a9f0e..db4da259 100644
                  xfdesktop_file_icon_manager_drag_leave(icon_view, context, time_, mdata);
              }
          }
-@@ -3529,7 +3536,6 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+@@ -3502,6 +3515,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+                                       MonitorData *mdata)
+ {
+     // Re-check; drag-leave will have cleared this out.
++    mdata->fmanager->drag_context = context;
+     mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
+ 
+     GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
+@@ -3530,7 +3544,6 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
          return FALSE;
      } else  {
          DBG("dropped, getting data for target %s", gdk_atom_name(target));
@@ -43,7 +71,7 @@ index 600a9f0e..db4da259 100644
  
          if (target == gdk_atom_intern_static_string(XDND_DIRECT_SAVE0_NAME)
              && !handle_xdnd_direct_save_drop(mdata, context, x, y))
-@@ -3540,6 +3546,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+@@ -3541,6 +3554,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
          {
              return FALSE;
          } else {
@@ -51,7 +79,7 @@ index 600a9f0e..db4da259 100644
              gtk_drag_get_data(icon_view, context, target, time_);
              return TRUE;
          }
-@@ -3552,7 +3559,10 @@ xfdesktop_file_icon_manager_drag_leave(GtkWidget *icon_view,
+@@ -3553,7 +3567,11 @@ xfdesktop_file_icon_manager_drag_leave(GtkWidget *icon_view,
                                         guint time_,
                                         MonitorData *mdata)
  {
@@ -60,6 +88,7 @@ index 600a9f0e..db4da259 100644
 +        return;
 +    }
 +
++    mdata->fmanager->drag_context = NULL;
      mdata->fmanager->drag_data_received = FALSE;
      mdata->fmanager->icon_on_drop_dest = NULL;
  
