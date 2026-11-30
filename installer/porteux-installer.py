@@ -8,6 +8,7 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -20,6 +21,13 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
+try:
+    gi.require_version("GLibUnix", "2.0")
+    from gi.repository import GLibUnix
+    signal_add = GLibUnix.signal_add
+except (ValueError, ImportError):
+    signal_add = GLib.unix_signal_add
+
 MIB = 1024 * 1024
 BOOT_SIZE_MIB = 500
 BOOT_START_SECTOR = 2048
@@ -29,7 +37,10 @@ DATA_LABEL = "PorteuX"
 BOOT_LABEL = "PORTEUXBOOT"
 FROZEN = getattr(sys, "frozen", False)
 APP_COMMAND = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
-SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")
+SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                     "LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES")
+LANGUAGES = ("pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja")
+TEXT = {}
 
 GRUB = {
     "boot_dir": "boot/porteux",
@@ -43,7 +54,7 @@ SYSLINUX = {
 }
 COMMON_FILES = ["EFI/BOOT/bootx64.efi", "porteux/porteux.cfg"]
 COMMON_SKIP = {"porteux/create-iso.sh"}
-REQUIRED_TOOLS = ["sfdisk", "lsblk", "losetup", "blkid", "findmnt", "blockdev", "mount", "umount", "zstd", "cpio"]
+REQUIRED_TOOLS = ["sfdisk", "lsblk", "losetup", "unshare", "blkid", "findmnt", "blockdev", "mount", "umount", "zstd", "cpio"]
 FAT32_MKFS = [["mkfs.fat", "-F", "32"], ["mkfs.vfat", "-F", "32"]]
 DATA_FS_TYPES = {"ext2", "ext3", "ext4", "xfs", "vfat", "exfat", "ntfs"}
 LINUX_FS_TYPES = {"ext2", "ext3", "ext4", "xfs"}
@@ -52,12 +63,12 @@ OLD_FILES = "porteux-old"
 OLD_BOOT_PATHS = ["boot", "EFI/BOOT", "porteux"]
 OLD_DATA_PATHS = ["porteux"]
 PORTEUX_BOOT_MARKERS = ["boot/porteux/porteux.cfg", "boot/syslinux/porteux.cfg"]
-CONFIRM_WORD = "erase"
 
 FILESYSTEMS = [
     {
         "id": "ext4",
-        "title": "ext4 (recommended)",
+        "title": "ext4",
+        "recommended": True,
         "type": "83",
         "mkfs": [["mkfs.ext4", "-F", "-q", "-L", DATA_LABEL]],
         "pros": "Saves changes automatically, fastest, survives unplugging",
@@ -92,6 +103,28 @@ FILESYSTEMS = [
 
 class InstallError(Exception):
     pass
+
+
+def tr(text, **values):
+    text = TEXT.get(text, text)
+    return text.format(**values) if values else text
+
+
+def set_language():
+    global TEXT
+    for variable in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        for value in os.environ.get(variable, "").split(":"):
+            code = value.split(".")[0].split("@")[0]
+            language = code.split("_")[0]
+            if not language or code in ("C", "POSIX"):
+                continue
+            if language == "en" or code in ("zh_TW", "zh_HK"):
+                return
+            choice = code if code in LANGUAGES else next((c for c in LANGUAGES if c.split("_")[0] == language), None)
+            if choice:
+                index = LANGUAGES.index(choice)
+                TEXT = {key: values[index] for key, values in TRANSLATIONS.items()}
+                return
 
 
 def find_tool(candidates):
@@ -144,7 +177,7 @@ def extract_makeself(run_path, names, target):
     skip = re.search(rb'^skip="(\d+)"', data, re.M)
     size = re.search(rb'^filesizes="(\d+)"', data, re.M)
     if not skip or not size:
-        raise InstallError(f"{run_path} isn't a makeself archive.")
+        raise InstallError(tr("{file} isn't a makeself archive.", file=run_path))
     offset = 0
     for _ in range(int(skip.group(1))):
         offset = data.index(b"\n", offset) + 1
@@ -252,26 +285,27 @@ def copy_sizes(items):
 def analyze_disk(path, source, layout, items):
     r = run(["sfdisk", "-J", path])
     if r.returncode or not r.stdout.strip():
-        return None, "it has no partition table"
+        return None, tr("it has no partition table")
     table = json.loads(r.stdout)["partitiontable"]
     if table["label"] != "dos":
-        return None, f"it uses a {table['label'].upper()} partition table, which can't boot on BIOS computers"
+        return None, tr("it uses a {table} partition table, which can't boot on BIOS computers",
+                        table=table["label"].upper())
     if table.get("sectorsize", 512) != 512:
-        return None, "only drives with 512-byte sectors can boot on BIOS computers"
+        return None, tr("only drives with 512-byte sectors can boot on BIOS computers")
     parts = sorted(table.get("partitions", []), key=lambda p: p["start"])
     if not parts:
-        return None, "it has no partitions"
+        return None, tr("it has no partitions")
     first = parts[0]
     number = int(re.search(r"(\d+)$", first["node"]).group(1))
     core_sectors = 0
     if layout is GRUB:
         core_sectors = (os.path.getsize(os.path.join(source, "boot/grub/core.img")) + 511) // 512
     if number > 4:
-        return None, "the first partition is a logical partition"
+        return None, tr("the first partition is a logical partition")
     if first["start"] <= core_sectors:
-        return None, "the first partition starts too early to fit the BIOS bootloader"
+        return None, tr("the first partition starts too early to fit the BIOS bootloader")
     if probe(first["node"]) != ("vfat", "FAT32"):
-        return None, "the first partition isn't FAT32, which UEFI computers need"
+        return None, tr("the first partition isn't FAT32, which UEFI computers need")
     data, data_fs = first, "vfat"
     for p in parts[1:]:
         fstype = probe(p["node"])[0]
@@ -282,16 +316,18 @@ def analyze_disk(path, source, layout, items):
     same = data is first
     free, found = inspect(first["node"], "vfat", OLD_BOOT_PATHS + PORTEUX_BOOT_MARKERS)
     if free is None:
-        return None, f"{first['node']} can't be mounted"
+        return None, tr("{dev} can't be mounted", dev=first["node"])
     needed = boot_bytes + (data_bytes if same else 0)
     if free < needed:
-        return None, f"{first['node']} has {GLib.format_size(free)} free, {GLib.format_size(needed)} needed"
+        return None, tr("{dev} has {free} free, {needed} needed", dev=first["node"],
+                        free=GLib.format_size(free), needed=GLib.format_size(needed))
     if not same:
         free, data_found = inspect(data["node"], data_fs, OLD_DATA_PATHS)
         if free is None:
-            return None, f"{data['node']} can't be mounted"
+            return None, tr("{dev} can't be mounted", dev=data["node"])
         if free < data_bytes:
-            return None, f"{data['node']} has {GLib.format_size(free)} free, {GLib.format_size(data_bytes)} needed"
+            return None, tr("{dev} has {free} free, {needed} needed", dev=data["node"],
+                            free=GLib.format_size(free), needed=GLib.format_size(data_bytes))
         found += data_found
     foreign = any(n in found for n in ("boot", "EFI/BOOT")) and not any(n in found for n in PORTEUX_BOOT_MARKERS)
     old = any(n in found for n in OLD_BOOT_PATHS + OLD_DATA_PATHS)
@@ -303,7 +339,7 @@ def safe_analyze_disk(*args):
     try:
         return analyze_disk(*args)
     except Exception as e:
-        return None, f"the drive couldn't be checked ({e})"
+        return None, tr("the drive couldn't be checked ({error})", error=e)
 
 
 def disk_contents(path):
@@ -311,7 +347,7 @@ def disk_contents(path):
     if parts:
         return [" ".join(filter(None, (p["name"], p["size"], p.get("fstype"), p.get("label")))) for p in parts]
     if run(["blkid", "-p", path]).stdout.strip():
-        return [f"{path} has data"]
+        return [tr("{path} has data", path=path)]
     return []
 
 
@@ -330,11 +366,26 @@ def plan_copy(source, layout):
     return items
 
 
+class IsoMount:
+    def __init__(self, iso):
+        script = 'mount -o loop,ro "$1" /mnt || exit 1; echo; exec cat > /dev/null'
+        self.helper = subprocess.Popen(["unshare", "-m", "--propagation", "private", "sh", "-c", script, "sh", iso],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if self.helper.stdout.readline() != "\n":
+            self.helper.wait()
+            raise OSError(self.helper.stderr.read().strip() or tr("mount failed"))
+        self.path = f"/proc/{self.helper.pid}/root/mnt"
+
+    def close(self):
+        self.helper.stdin.close()
+        self.helper.wait()
+
+
 def choose_iso(parent=None):
-    dialog = Gtk.FileChooserDialog(title="PorteuX ISO file", parent=parent, action=Gtk.FileChooserAction.OPEN)
-    dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
+    dialog = Gtk.FileChooserDialog(title=tr("PorteuX ISO file"), parent=parent, action=Gtk.FileChooserAction.OPEN)
+    dialog.add_buttons(tr("Cancel"), Gtk.ResponseType.CANCEL, tr("Open"), Gtk.ResponseType.OK)
     iso_filter = Gtk.FileFilter()
-    iso_filter.set_name("ISO images")
+    iso_filter.set_name(tr("ISO images"))
     iso_filter.add_pattern("*.iso")
     iso_filter.add_pattern("*.ISO")
     dialog.add_filter(iso_filter)
@@ -413,8 +464,8 @@ def elevate():
         return
     if not shutil.which("pkexec"):
         dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
-                                   text="The installer must run as root.")
-        dialog.format_secondary_text("Run it with sudo or as root.")
+                                   text=tr("The installer must run as root."))
+        dialog.format_secondary_text(tr("Run it with sudo or as root."))
         dialog.run()
         sys.exit(1)
     if "XAUTHORITY" not in os.environ and os.path.isfile(os.path.expanduser("~/.Xauthority")):
@@ -426,7 +477,7 @@ def elevate():
 
 class Installer(Gtk.Window):
     def __init__(self, initial_source):
-        super().__init__(title="PorteuX Installer")
+        super().__init__(title=tr("PorteuX Installer"))
         self.set_border_width(16)
         self.set_default_size(680, -1)
         self.source = None
@@ -442,21 +493,25 @@ class Installer(Gtk.Window):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.add(box)
 
-        box.pack_start(self.heading("1. PorteuX ISO"), False, False, 0)
+        download = self.heading(tr("1. PorteuX ISO"))
+        download.set_tooltip_text(tr("PorteuX ISO file downloaded"))
+        box.pack_start(download, False, False, 0)
         row = Gtk.Box(spacing=6)
         self.source_entry = Gtk.Entry(editable=False, hexpand=True)
-        iso_button = Gtk.Button(label="Open…")
+        iso_button = Gtk.Button(label=tr("Open…"))
         iso_button.connect("clicked", self.on_choose_iso)
         row.pack_start(self.source_entry, True, True, 0)
         row.pack_start(iso_button, False, False, 0)
         box.pack_start(row, False, False, 0)
 
-        box.pack_start(self.heading("2. Drive"), False, False, 0)
+        destination = self.heading(tr("2. Destination"))
+        destination.set_tooltip_text(tr("Storage unit where PorteuX will be installed"))
+        box.pack_start(destination, False, False, 0)
         row = Gtk.Box(spacing=6)
         self.disk_combo = Gtk.ComboBoxText(hexpand=True)
-        self.disk_combo.set_tooltip_text("The drives running this system are not listed.")
+        self.disk_combo.set_tooltip_text(tr("The drives running this system are not listed."))
         self.disk_changed = self.disk_combo.connect("changed", lambda *_: self.analyze())
-        refresh_button = Gtk.Button(label="Refresh")
+        refresh_button = Gtk.Button(label=tr("Refresh"))
         refresh_button.connect("clicked", lambda *_: self.refresh_disks())
         row.pack_start(self.disk_combo, True, True, 0)
         row.pack_start(refresh_button, False, False, 0)
@@ -465,8 +520,10 @@ class Installer(Gtk.Window):
         self.drive_status = self.text("")
         self.drive_status.set_no_show_all(True)
         box.pack_start(self.drive_status, False, False, 0)
-        self.keep_radio = Gtk.RadioButton.new_with_label(None, "Keep partitions and files (no formatting)")
-        self.erase_radio = Gtk.RadioButton.new_with_label_from_widget(self.keep_radio, "Erase the drive and create new partitions")
+        self.keep_radio = Gtk.RadioButton.new_with_label(None, tr("Keep partitions and files (no formatting)"))
+        self.erase_radio = Gtk.RadioButton.new_with_label_from_widget(
+            self.keep_radio, tr("Erase the drive and create new partitions"))
+        self.erase_radio.set_tooltip_text(tr("{size} MB FAT32 for booting, the rest for PorteuX", size=BOOT_SIZE_MIB))
         for button in (self.keep_radio, self.erase_radio):
             button.connect("toggled", lambda *_: self.update_state())
             box.pack_start(button, False, False, 0)
@@ -477,11 +534,13 @@ class Installer(Gtk.Window):
         group = None
         for fs in FILESYSTEMS:
             tool = find_tool(fs["mkfs"])
-            title = fs["title"] if tool else f"{fs['title']} (needs {fs['mkfs'][0][0]})"
+            title = f"{fs['title']} {tr('(recommended)')}" if fs.get("recommended") else fs["title"]
+            if not tool:
+                title = tr("{title} (needs {tool})", title=title, tool=fs["mkfs"][0][0])
             button = Gtk.RadioButton.new_with_label_from_widget(group, title)
             group = group or button
             button.set_sensitive(tool is not None)
-            button.set_tooltip_text(f"+ {fs['pros']}\n− {fs['cons']}")
+            button.set_tooltip_text(f"+ {tr(fs['pros'])}\n− {tr(fs['cons'])}")
             self.fs_box.pack_start(button, False, False, 0)
             self.fs_buttons.append((fs, button))
         next((b for _, b in self.fs_buttons if b.get_sensitive()), group).set_active(True)
@@ -494,7 +553,7 @@ class Installer(Gtk.Window):
 
         row = Gtk.Box(spacing=6)
         self.tools_status = self.text("")
-        self.install_button = Gtk.Button(label="Install")
+        self.install_button = Gtk.Button(label=tr("Install"))
         self.install_button.get_style_context().add_class("suggested-action")
         self.install_button.connect("clicked", self.on_install)
         row.pack_start(self.tools_status, True, True, 0)
@@ -505,7 +564,8 @@ class Installer(Gtk.Window):
         if not find_tool(FAT32_MKFS):
             self.missing_tools.append("mkfs.fat")
         if self.missing_tools:
-            self.tools_status.set_markup(f"<b>Missing tools:</b> {', '.join(self.missing_tools)}")
+            self.tools_status.set_markup(f"<b>{GLib.markup_escape_text(tr('Missing tools:'))}</b> "
+                                         f"{', '.join(self.missing_tools)}")
 
         self.connect("delete-event", lambda *_: self.busy)
         self.connect("destroy", self.on_destroy)
@@ -541,7 +601,8 @@ class Installer(Gtk.Window):
     def set_source(self, path, display, on_valid=None):
         layout, missing = check_source(path)
         if missing:
-            self.message(Gtk.MessageType.ERROR, "This is not a PorteuX ISO", "Missing:\n" + "\n".join(missing))
+            self.message(Gtk.MessageType.ERROR, tr("This is not a PorteuX ISO"),
+                         tr("Missing:") + "\n" + "\n".join(missing))
             return False
         if on_valid:
             on_valid()
@@ -553,24 +614,16 @@ class Installer(Gtk.Window):
         self.refresh_disks()
         return True
 
-    def release_iso(self, mount_dir):
-        run(["umount", mount_dir])
-        try:
-            os.rmdir(mount_dir)
-        except OSError:
-            pass
-
     def use_iso(self, path):
-        mount_dir = tempfile.mkdtemp(prefix="porteux-iso-")
-        r = run(["mount", "-o", "loop,ro", path, mount_dir])
-        if r.returncode:
-            os.rmdir(mount_dir)
-            self.message(Gtk.MessageType.ERROR, "Couldn't open the ISO", r.stderr.strip())
+        try:
+            iso = IsoMount(path)
+        except OSError as e:
+            self.message(Gtk.MessageType.ERROR, tr("Couldn't open the ISO"), str(e))
             return
-        if not self.set_source(mount_dir, path, lambda: self.iso_mount and self.release_iso(self.iso_mount)):
-            self.release_iso(mount_dir)
+        if not self.set_source(iso.path, path, lambda: self.iso_mount and self.iso_mount.close()):
+            iso.close()
             return
-        self.iso_mount = mount_dir
+        self.iso_mount = iso
 
     def on_choose_iso(self, _):
         user = session_user()
@@ -612,14 +665,14 @@ class Installer(Gtk.Window):
         self.drive_status.set_visible(False)
         if path and self.source:
             self.analyzing = True
-            self.keep_radio.set_tooltip_text("Checking the drive…")
+            self.keep_radio.set_tooltip_text(tr("Checking the drive…"))
             serial = self.analysis_serial
             args = (path, self.source, self.layout, self.items)
             threading.Thread(target=lambda: GLib.idle_add(self.analyzed, serial, *safe_analyze_disk(*args)),
                              daemon=True).start()
         else:
             self.analyzing = False
-            self.keep_radio.set_tooltip_text("Choose the PorteuX ISO first." if path else "Choose a drive first.")
+            self.keep_radio.set_tooltip_text(tr("Choose the PorteuX ISO first.") if path else tr("Choose a drive first."))
             self.erase_radio.set_active(True)
         self.update_state()
 
@@ -629,21 +682,22 @@ class Installer(Gtk.Window):
         self.analyzing = False
         self.analysis = analysis
         if analysis:
-            text = (f"No formatting needed: /boot and /EFI go to {analysis['boot']}, "
-                    f"/porteux to {analysis['data']} ({analysis['data_fs']}). Your files are kept")
-            text += self.old_files_note(analysis) + "."
+            text = tr("No formatting needed: /boot and /EFI go to {boot}, /porteux to {data} ({fs}).",
+                      boot=analysis["boot"], data=analysis["data"], fs=analysis["data_fs"])
+            text += " " + self.old_files_note(analysis)
             self.drive_status.set_markup(GLib.markup_escape_text(text))
             self.drive_status.set_visible(True)
-        self.keep_radio.set_tooltip_text(None if analysis else f"Not available: {reason}.")
+        self.keep_radio.set_tooltip_text(None if analysis else tr("Not available: {reason}.", reason=reason))
         (self.keep_radio if analysis else self.erase_radio).set_active(True)
         self.update_state()
 
     def old_files_note(self, analysis):
         if analysis["foreign"]:
-            return f", the existing /boot and /EFI/BOOT folders are moved to {OLD_FILES}"
+            return tr("Your files are kept, but the existing /boot and /EFI/BOOT folders are moved to {folder}.",
+                      folder=OLD_FILES)
         if analysis["old"]:
-            return f", old PorteuX files are moved to {OLD_FILES}"
-        return ""
+            return tr("Your files are kept, old PorteuX files are moved to {folder}.", folder=OLD_FILES)
+        return tr("Your files are kept.")
 
     def selected_fs(self):
         return next((fs for fs, button in self.fs_buttons if button.get_active()), None)
@@ -666,9 +720,9 @@ class Installer(Gtk.Window):
         dialog.run()
         dialog.destroy()
 
-    def confirm(self, title, text, button, style=None, kind=Gtk.MessageType.WARNING, cancel="Cancel"):
+    def confirm(self, title, text, button, style=None, kind=Gtk.MessageType.WARNING, cancel=None):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind, text=text, title=title)
-        dialog.add_button(cancel, Gtk.ResponseType.CANCEL)
+        dialog.add_button(cancel or tr("Cancel"), Gtk.ResponseType.CANCEL)
         ok = dialog.add_button(button, Gtk.ResponseType.OK)
         if style:
             ok.get_style_context().add_class(style)
@@ -679,57 +733,60 @@ class Installer(Gtk.Window):
     def on_install(self, _):
         disk = self.disks[self.disk_combo.get_active_id()]
         if self.keep_radio.get_active():
-            text = f"PorteuX will be installed on {disk['label']}. Your files are kept"
-            text += self.old_files_note(self.analysis) + ". "
+            text = tr("PorteuX will be installed on {drive}.", drive=disk["label"])
+            text += " " + self.old_files_note(self.analysis) + " "
             if self.analysis["foreign"]:
-                text += "Other systems on this drive may stop booting."
+                text += tr("Other systems on this drive may stop booting.")
             else:
-                text += "The drive's boot code is replaced, so other systems on it may stop booting on BIOS computers."
-            if self.confirm("Install without formatting", text, "Install", "suggested-action"):
+                text += tr("The drive's boot code is replaced, so other systems on it may stop booting on BIOS computers.")
+            if self.confirm(tr("Install without formatting"), text, tr("Install"), "suggested-action"):
                 self.start(disk, None)
             return
         boot_bytes, data_bytes = copy_sizes(self.items)
         if boot_bytes > (BOOT_SIZE_MIB - 20) * MIB:
-            self.message(Gtk.MessageType.ERROR, "The boot files don't fit in the boot partition",
-                         f"They need {GLib.format_size(boot_bytes)}.")
+            self.message(Gtk.MessageType.ERROR, tr("The boot files don't fit in the boot partition"),
+                         tr("They need {size}.", size=GLib.format_size(boot_bytes)))
             return
         if disk["size"] - (BOOT_SIZE_MIB + 2) * MIB < data_bytes + 100 * MIB:
-            self.message(Gtk.MessageType.ERROR, "The drive is too small",
-                         f"It needs at least {GLib.format_size(data_bytes + (BOOT_SIZE_MIB + 102) * MIB)}.")
+            self.message(Gtk.MessageType.ERROR, tr("The drive is too small"),
+                         tr("It needs at least {size}.", size=GLib.format_size(data_bytes + (BOOT_SIZE_MIB + 102) * MIB)))
             return
         if disk["sector"] != 512:
-            self.message(Gtk.MessageType.ERROR, "This drive is not supported",
-                         "Only drives with 512-byte sectors can boot in BIOS mode.")
+            self.message(Gtk.MessageType.ERROR, tr("This drive is not supported"),
+                         tr("Only drives with 512-byte sectors can boot in BIOS mode."))
             return
         contents = disk_contents(disk["path"])
         if contents:
             confirmed = self.confirm_typed(disk, contents)
         else:
-            confirmed = self.confirm("Erase drive", f"{disk['label']} will be erased.", "Erase and install",
-                                     "destructive-action")
+            confirmed = self.confirm(tr("Erase drive"), tr("Everything on {drive} will be erased.", drive=disk["label"]),
+                                     tr("Erase and install"), "destructive-action")
         if confirmed:
             self.start(disk, self.selected_fs())
 
     def confirm_typed(self, disk, contents):
-        dialog = Gtk.Dialog(title="Erase drive", transient_for=self, modal=True)
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        ok = dialog.add_button("Erase and install", Gtk.ResponseType.OK)
+        dialog = Gtk.Dialog(title=tr("Erase drive"), transient_for=self, modal=True)
+        dialog.add_button(tr("Cancel"), Gtk.ResponseType.CANCEL)
+        ok = dialog.add_button(tr("Erase and install"), Gtk.ResponseType.OK)
         ok.get_style_context().add_class("destructive-action")
         ok.set_sensitive(False)
         box = dialog.get_content_area()
         box.set_spacing(10)
         box.set_border_width(16)
-        box.pack_start(self.text(f"<b>All data on {GLib.markup_escape_text(disk['label'])} will be erased.</b> "
-                                 "This can't be undone."), False, False, 0)
+        warning = GLib.markup_escape_text(tr("All data on {drive} will be erased.", drive=disk["label"]))
+        undone = GLib.markup_escape_text(tr("This can't be undone."))
+        box.pack_start(self.text(f"<b>{warning}</b> {undone}"), False, False, 0)
         listing = self.text(GLib.markup_escape_text("\n".join(contents)))
         listing.get_style_context().add_class("monospace")
         box.pack_start(listing, False, False, 0)
-        box.pack_start(self.text(f"Type <b>{CONFIRM_WORD}</b> to confirm:"), False, False, 0)
+        word = tr("erase")
+        prompt = GLib.markup_escape_text(tr("Type {word} to confirm:"))
+        box.pack_start(self.text(prompt.replace("{word}", f"<b>{GLib.markup_escape_text(word)}</b>")), False, False, 0)
         entry = Gtk.Entry(activates_default=True)
         box.pack_start(entry, False, False, 0)
 
         def matches():
-            return entry.get_text().strip().lower() == CONFIRM_WORD
+            return entry.get_text().strip().lower() in (word.lower(), "erase")
 
         entry.connect("changed", lambda *_: ok.set_sensitive(matches()))
         entry.connect("activate", lambda *_: matches() and dialog.response(Gtk.ResponseType.OK))
@@ -751,8 +808,12 @@ class Installer(Gtk.Window):
         threading.Thread(target=self.worker, args=(disk, fs, self.analysis), daemon=True).start()
 
     def on_destroy(self, _):
+        for target in self.mounts:
+            run(["umount", "-l", target])
+            with contextlib.suppress(OSError):
+                os.rmdir(target)
         if self.iso_mount:
-            self.release_iso(self.iso_mount)
+            self.iso_mount.close()
         Gtk.main_quit()
 
     def log(self, text):
@@ -769,7 +830,7 @@ class Installer(Gtk.Window):
     def run(self, cmd, input=None, check=True):
         r = run(cmd, self.log, input)
         if check and r.returncode:
-            raise InstallError(f"'{cmd[0]}' failed with exit code {r.returncode}.")
+            raise InstallError(tr("'{cmd}' failed with exit code {code}.", cmd=cmd[0], code=r.returncode))
         return r
 
     def settle(self):
@@ -783,7 +844,8 @@ class Installer(Gtk.Window):
                 self.run(["swapoff", d["name"]])
             for target in sorted(mount_targets(d["name"]), key=len, reverse=True):
                 if self.run(["umount", target], check=False).returncode:
-                    raise InstallError(f"Couldn't unmount {target}. Close any program using it and try again.")
+                    raise InstallError(tr("Couldn't unmount {target}. Close any program using it and try again.",
+                                          target=target))
 
     def wait_partitions(self, disk):
         self.settle()
@@ -792,7 +854,7 @@ class Installer(Gtk.Window):
             if len(parts) >= 2 and all(os.path.exists(p) for p in parts[:2]):
                 return parts[:2]
             time.sleep(0.5)
-        raise InstallError("The new partitions didn't show up. Unplug and plug the drive, then try again.")
+        raise InstallError(tr("The new partitions didn't show up. Unplug and plug the drive, then try again."))
 
     def mount(self, dev, fstype):
         existing = mount_targets(dev, writable=True)
@@ -802,7 +864,7 @@ class Installer(Gtk.Window):
         target = tempfile.mkdtemp(prefix="porteux-install-")
         if not mount_dev(dev, fstype, target, log=self.log):
             os.rmdir(target)
-            raise InstallError(f"Couldn't mount {dev} with write access.")
+            raise InstallError(tr("Couldn't mount {dev} with write access.", dev=dev))
         self.mounts.append(target)
         return target
 
@@ -814,7 +876,7 @@ class Installer(Gtk.Window):
                 time.sleep(2)
                 if self.run(["umount", target], check=False).returncode:
                     if check:
-                        raise InstallError(f"Couldn't unmount {target}.")
+                        raise InstallError(tr("Couldn't unmount {target}.", target=target))
                     continue
             with contextlib.suppress(OSError):
                 os.rmdir(target)
@@ -836,7 +898,8 @@ class Installer(Gtk.Window):
                     if done - shown > total / 200:
                         shown = done
                         self.status(start + (end - start) * done / total,
-                                    f"Copying files ({GLib.format_size(done)} of {GLib.format_size(total)})")
+                                    tr("Copying files ({done} of {total})", done=GLib.format_size(done),
+                                       total=GLib.format_size(total)))
                 fout.flush()
                 os.fsync(fout.fileno())
 
@@ -848,7 +911,7 @@ class Installer(Gtk.Window):
                  if os.path.lexists(os.path.join(root, name))]
         if not found:
             return
-        self.status(0.08, "Moving old PorteuX files")
+        self.status(0.08, tr("Moving old PorteuX files"))
         folder = OLD_FILES
         if any(os.path.lexists(os.path.join(root, folder)) for root in roots):
             folder = f"{OLD_FILES}-{time.strftime('%Y%m%d%H%M%S')}"
@@ -872,7 +935,7 @@ class Installer(Gtk.Window):
             os.mkdir(tree)
             self.run(["sh", "-c", 'cd "$1" && zstd -dc "$2" | cpio -i --quiet', "sh", tree, initrd])
             if not os.path.exists(os.path.join(tree, "linuxrc")):
-                raise InstallError("The initrd looks broken (no linuxrc).")
+                raise InstallError(tr("The initrd looks broken (no linuxrc)."))
             with open(os.path.join(tree, "uuid"), "w") as f:
                 f.write(uuid + "\n")
             new = os.path.join(work, "initrd.zst")
@@ -890,7 +953,7 @@ class Installer(Gtk.Window):
         tools = extract_makeself(os.path.join(self.source, "boot/porteux-installer-for-linux.run"),
                                  {extlinux, "mbr.bin"}, work)
         if len(tools) != 2:
-            raise InstallError("Couldn't find extlinux and mbr.bin in porteux-installer-for-linux.run.")
+            raise InstallError(tr("Couldn't find extlinux and mbr.bin in {file}.", file="porteux-installer-for-linux.run"))
         os.chmod(tools[extlinux], 0o755)
         self.run([tools[extlinux], "-i", os.path.join(boot_mnt, "boot/syslinux")])
         return tools["mbr.bin"]
@@ -909,7 +972,7 @@ class Installer(Gtk.Window):
         with open(os.path.join(self.source, "boot/grub/core.img"), "rb") as f:
             core = f.read()
         if len(core) > (BOOT_START_SECTOR - 1) * 512:
-            raise InstallError("core.img is too big to fit before the first partition.")
+            raise InstallError(tr("core.img is too big to fit before the first partition."))
         with open(disk, "r+b") as dev:
             mbr = bytearray(dev.read(512))
             mbr[0:3] = boot[0:3]
@@ -923,19 +986,19 @@ class Installer(Gtk.Window):
             os.fsync(dev.fileno())
 
     def format_disk(self, path, fs):
-        self.status(0.01, "Unmounting the drive")
+        self.status(0.01, tr("Unmounting the drive"))
         self.unmount_disk(path)
 
-        self.status(0.02, "Creating partitions")
+        self.status(0.02, tr("Creating partitions"))
         table = f"label: dos\nstart={BOOT_START_SECTOR}, size={BOOT_SIZE_MIB}MiB, type=c, bootable\ntype={fs['type']}\n"
         self.run(["sfdisk", "--wipe", "always", "--wipe-partitions", "always", path], input=table)
         self.run(["blockdev", "--rereadpt", path], check=False)
         boot_dev, data_dev = self.wait_partitions(path)
         self.unmount_disk(path)
 
-        self.status(0.04, f"Formatting {boot_dev} as FAT32")
+        self.status(0.04, tr("Formatting {dev} as {fs}", dev=boot_dev, fs="FAT32"))
         self.run(find_tool(FAT32_MKFS) + ["-n", BOOT_LABEL, boot_dev])
-        self.status(0.06, f"Formatting {data_dev} as {fs['title'].split()[0]}")
+        self.status(0.06, tr("Formatting {dev} as {fs}", dev=data_dev, fs=fs["title"]))
         self.run(find_tool(fs["mkfs"]) + [data_dev])
         self.settle()
         self.unmount_disk(path)
@@ -952,7 +1015,7 @@ class Installer(Gtk.Window):
 
             uuid = self.run(["blkid", "-p", "-o", "value", "-s", "UUID", plan["data"]]).stdout.strip()
             if not uuid:
-                raise InstallError(f"Couldn't read the UUID of {plan['data']}.")
+                raise InstallError(tr("Couldn't read the UUID of {dev}.", dev=plan["data"]))
 
             boot_mnt = self.mount(plan["boot"], "vfat")
             data_mnt = boot_mnt if plan["data"] == plan["boot"] else self.mount(plan["data"], plan["data_fs"])
@@ -960,27 +1023,27 @@ class Installer(Gtk.Window):
 
             self.copy_files([boot_mnt, data_mnt], 0.08, 0.9)
             if plan["data_fs"] in LINUX_FS_TYPES:
-                self.status(0.9, "Setting permissions")
+                self.status(0.9, tr("Setting permissions"))
                 self.set_guest_owner(os.path.join(data_mnt, "porteux"))
 
-            self.status(0.92, "Saving the PorteuX partition ID in the initrd")
+            self.status(0.92, tr("Saving the PorteuX partition ID in the initrd"))
             self.update_initrd(os.path.join(boot_mnt, self.layout["boot_dir"], "initrd.zst"), uuid)
 
             if syslinux:
-                self.status(0.94, "Installing extlinux")
+                self.status(0.94, tr("Installing extlinux"))
                 mbr = self.install_extlinux(boot_mnt, work)
 
-            self.status(0.96, "Writing remaining data to the drive")
+            self.status(0.96, tr("Writing remaining data to the drive"))
             os.sync()
             self.unmount_all(check=True)
 
-            self.status(0.98, "Installing the BIOS bootloader")
+            self.status(0.98, tr("Installing the BIOS bootloader"))
             self.run(["sfdisk", "--no-reread", "--no-tell-kernel", "-A", path, str(plan["number"])])
             if syslinux:
                 self.write_mbr(path, mbr)
             else:
                 self.write_grub(path)
-            self.status(1.0, "Done")
+            self.status(1.0, tr("Done"))
         except InstallError as e:
             error = str(e)
         except Exception as e:
@@ -998,15 +1061,492 @@ class Installer(Gtk.Window):
         self.busy = False
         self.log_file.close()
         if error:
-            self.progress.set_text("Installation failed")
-            text = f"{error}\n\nA log was saved to {self.log_path}. Do you want to open it?"
-            if self.confirm("Installation failed", text, "Open log", kind=Gtk.MessageType.ERROR, cancel="Close"):
+            self.progress.set_text(tr("Installation failed"))
+            text = f"{error}\n\n" + tr("A log was saved to {log}. Do you want to open it?", log=self.log_path)
+            if self.confirm(tr("Installation failed"), text, tr("Open log"), kind=Gtk.MessageType.ERROR,
+                            cancel=tr("Close")):
                 open_as_user(self.log_path)
         else:
             os.remove(self.log_path)
-            self.message(Gtk.MessageType.INFO, "PorteuX was installed",
-                         f"You can unplug {disk['path']} now. Set your computer to boot from this drive.")
+            self.message(Gtk.MessageType.INFO, tr("PorteuX was installed"),
+                         tr("You can unplug {drive} now. Set your computer to boot from this drive.", drive=disk["path"]))
         self.refresh_disks(keep_selection=False)
+
+
+TRANSLATIONS = {
+    "(recommended)": (
+        "(recomendado)", "(recomendado)", "(empfohlen)", "(recommandé)", "(consigliato)",
+        "(рекомендуется)", "（推荐）", "（推奨）"),
+    "{title} (needs {tool})": (
+        "{title} (requer {tool})", "{title} (requiere {tool})", "{title} (benötigt {tool})",
+        "{title} (nécessite {tool})", "{title} (richiede {tool})", "{title} (нужен {tool})",
+        "{title}（需要 {tool}）", "{title}（{tool} が必要）"),
+    "Saves changes automatically, fastest, survives unplugging": (
+        "Salva as alterações automaticamente, é o mais rápido e tolera remoção acidental",
+        "Guarda los cambios automáticamente, es el más rápido y tolera la desconexión accidental",
+        "Speichert Änderungen automatisch, am schnellsten, übersteht versehentliches Abziehen",
+        "Enregistre les modifications automatiquement, le plus rapide, résiste à un retrait accidentel",
+        "Salva le modifiche automaticamente, il più veloce, resiste alla rimozione accidentale",
+        "Изменения сохраняются автоматически, самый быстрый, устойчив к внезапному извлечению",
+        "自动保存更改，速度最快，意外拔出也不易损坏",
+        "変更を自動保存、最速、不意に抜いても壊れにくい"),
+    "Windows and macOS can't read it": (
+        "Windows e macOS não conseguem lê-lo", "Windows y macOS no pueden leerlo",
+        "Windows und macOS können es nicht lesen", "Windows et macOS ne peuvent pas le lire",
+        "Windows e macOS non possono leggerlo", "Windows и macOS не могут его прочитать",
+        "Windows 和 macOS 无法读取", "Windows と macOS では読み取れない"),
+    "Read/write on Windows, macOS and Linux, files over 4 GB": (
+        "Leitura e gravação no Windows, macOS e Linux, arquivos acima de 4 GB",
+        "Lectura y escritura en Windows, macOS y Linux, archivos de más de 4 GB",
+        "Lesen und Schreiben unter Windows, macOS und Linux, Dateien über 4 GB",
+        "Lecture et écriture sous Windows, macOS et Linux, fichiers de plus de 4 Go",
+        "Lettura e scrittura su Windows, macOS e Linux, file oltre 4 GB",
+        "Чтение и запись в Windows, macOS и Linux, файлы больше 4 ГБ",
+        "可在 Windows、macOS 和 Linux 上读写，支持超过 4 GB 的文件",
+        "Windows・macOS・Linux で読み書き可能、4 GB を超えるファイルに対応"),
+    "No automatic saving of changes, may corrupt if unplugged": (
+        "Não salva as alterações automaticamente, pode corromper se removido sem ejetar",
+        "No guarda los cambios automáticamente, puede dañarse si se desconecta sin expulsar",
+        "Speichert Änderungen nicht automatisch, kann beim Abziehen beschädigt werden",
+        "Pas d'enregistrement automatique des modifications, peut être corrompu en cas de retrait",
+        "Nessun salvataggio automatico delle modifiche, può corrompersi se rimosso",
+        "Изменения не сохраняются автоматически, возможны повреждения при извлечении",
+        "不会自动保存更改，拔出时可能损坏",
+        "変更は自動保存されない、抜くと壊れることがある"),
+    "Read/write on Windows, files over 4 GB, survives unplugging": (
+        "Leitura e gravação no Windows, arquivos acima de 4 GB, tolera remoção acidental",
+        "Lectura y escritura en Windows, archivos de más de 4 GB, tolera la desconexión accidental",
+        "Lesen und Schreiben unter Windows, Dateien über 4 GB, übersteht versehentliches Abziehen",
+        "Lecture et écriture sous Windows, fichiers de plus de 4 Go, résiste à un retrait accidentel",
+        "Lettura e scrittura su Windows, file oltre 4 GB, resiste alla rimozione accidentale",
+        "Чтение и запись в Windows, файлы больше 4 ГБ, устойчив к внезапному извлечению",
+        "可在 Windows 上读写，支持超过 4 GB 的文件，意外拔出也不易损坏",
+        "Windows で読み書き可能、4 GB を超えるファイルに対応、不意に抜いても壊れにくい"),
+    "No automatic saving of changes, read-only on macOS, slower": (
+        "Não salva as alterações automaticamente, somente leitura no macOS, mais lento",
+        "No guarda los cambios automáticamente, solo lectura en macOS, más lento",
+        "Speichert Änderungen nicht automatisch, unter macOS nur lesbar, langsamer",
+        "Pas d'enregistrement automatique des modifications, lecture seule sous macOS, plus lent",
+        "Nessun salvataggio automatico delle modifiche, sola lettura su macOS, più lento",
+        "Изменения не сохраняются автоматически, в macOS только чтение, медленнее",
+        "不会自动保存更改，在 macOS 上只读，速度较慢",
+        "変更は自動保存されない、macOS では読み取り専用、低速"),
+    "Works on almost any device": (
+        "Funciona em quase qualquer dispositivo", "Funciona en casi cualquier dispositivo",
+        "Funktioniert auf fast jedem Gerät", "Fonctionne sur presque tous les appareils",
+        "Funziona su quasi tutti i dispositivi", "Работает почти на любом устройстве",
+        "几乎所有设备都能使用", "ほぼすべての機器で使える"),
+    "No automatic saving of changes, 4 GB file limit, may corrupt if unplugged": (
+        "Não salva as alterações automaticamente, limite de 4 GB por arquivo, pode corromper se removido sem ejetar",
+        "No guarda los cambios automáticamente, límite de 4 GB por archivo, puede dañarse si se desconecta sin expulsar",
+        "Speichert Änderungen nicht automatisch, max. 4 GB pro Datei, kann beim Abziehen beschädigt werden",
+        "Pas d'enregistrement automatique des modifications, fichiers limités à 4 Go, peut être corrompu en cas de retrait",
+        "Nessun salvataggio automatico delle modifiche, limite di 4 GB per file, può corrompersi se rimosso",
+        "Изменения не сохраняются автоматически, файлы не больше 4 ГБ, возможны повреждения при извлечении",
+        "不会自动保存更改，单个文件最大 4 GB，拔出时可能损坏",
+        "変更は自動保存されない、ファイルは 4 GB まで、抜くと壊れることがある"),
+    "it has no partition table": (
+        "não tem tabela de partições", "no tiene tabla de particiones", "es hat keine Partitionstabelle",
+        "il n'a pas de table de partitions", "non ha una tabella delle partizioni", "на нём нет таблицы разделов",
+        "没有分区表", "パーティションテーブルがない"),
+    "it uses a {table} partition table, which can't boot on BIOS computers": (
+        "usa uma tabela de partições {table}, que não inicia em computadores BIOS",
+        "usa una tabla de particiones {table}, que no arranca en equipos BIOS",
+        "es nutzt eine {table}-Partitionstabelle, die auf BIOS-Computern nicht startet",
+        "il utilise une table de partitions {table}, qui ne démarre pas sur les ordinateurs BIOS",
+        "usa una tabella delle partizioni {table}, che non si avvia sui computer BIOS",
+        "используется таблица разделов {table}, с которой нельзя загрузиться на компьютерах с BIOS",
+        "使用 {table} 分区表，无法在 BIOS 电脑上启动",
+        "{table} パーティションテーブルのため BIOS のパソコンで起動できない"),
+    "only drives with 512-byte sectors can boot on BIOS computers": (
+        "só unidades com setores de 512 bytes iniciam em computadores BIOS",
+        "solo las unidades con sectores de 512 bytes arrancan en equipos BIOS",
+        "nur Laufwerke mit 512-Byte-Sektoren starten auf BIOS-Computern",
+        "seuls les disques à secteurs de 512 octets démarrent sur les ordinateurs BIOS",
+        "solo le unità con settori da 512 byte si avviano sui computer BIOS",
+        "на компьютерах с BIOS загружаются только накопители с секторами по 512 байт",
+        "只有 512 字节扇区的磁盘才能在 BIOS 电脑上启动",
+        "BIOS のパソコンで起動できるのは 512 バイトセクターのドライブだけ"),
+    "it has no partitions": (
+        "não tem partições", "no tiene particiones", "es hat keine Partitionen", "il n'a pas de partitions",
+        "non ha partizioni", "на нём нет разделов", "没有分区", "パーティションがない"),
+    "the first partition is a logical partition": (
+        "a primeira partição é lógica", "la primera partición es lógica",
+        "die erste Partition ist eine logische Partition", "la première partition est une partition logique",
+        "la prima partizione è logica", "первый раздел является логическим", "第一个分区是逻辑分区",
+        "最初のパーティションが論理パーティション"),
+    "the first partition starts too early to fit the BIOS bootloader": (
+        "a primeira partição começa cedo demais para caber o carregador de inicialização BIOS",
+        "la primera partición empieza demasiado pronto para el cargador de arranque BIOS",
+        "die erste Partition beginnt zu früh für den BIOS-Bootloader",
+        "la première partition commence trop tôt pour le chargeur d'amorçage BIOS",
+        "la prima partizione inizia troppo presto per il bootloader BIOS",
+        "первый раздел начинается слишком рано, загрузчик BIOS не помещается",
+        "第一个分区起始位置太靠前，放不下 BIOS 引导程序",
+        "最初のパーティションの開始位置が早すぎて BIOS ブートローダーが入らない"),
+    "the first partition isn't FAT32, which UEFI computers need": (
+        "a primeira partição não é FAT32, exigida por computadores UEFI",
+        "la primera partición no es FAT32, que necesitan los equipos UEFI",
+        "die erste Partition ist nicht FAT32, das UEFI-Computer brauchen",
+        "la première partition n'est pas en FAT32, requis par les ordinateurs UEFI",
+        "la prima partizione non è FAT32, richiesto dai computer UEFI",
+        "первый раздел не FAT32, а он нужен компьютерам с UEFI",
+        "第一个分区不是 UEFI 电脑所需的 FAT32",
+        "最初のパーティションが UEFI のパソコンに必要な FAT32 ではない"),
+    "{dev} can't be mounted": (
+        "não foi possível montar {dev}", "no se puede montar {dev}", "{dev} kann nicht eingehängt werden",
+        "{dev} ne peut pas être monté", "impossibile montare {dev}", "не удаётся смонтировать {dev}",
+        "无法挂载 {dev}", "{dev} をマウントできない"),
+    "{dev} has {free} free, {needed} needed": (
+        "{dev} tem {free} livres, são necessários {needed}", "{dev} tiene {free} libres, se necesitan {needed}",
+        "{dev} hat {free} frei, {needed} werden benötigt", "{dev} a {free} libres, {needed} nécessaires",
+        "{dev} ha {free} liberi, ne servono {needed}", "на {dev} свободно {free}, нужно {needed}",
+        "{dev} 可用 {free}，需要 {needed}", "{dev} の空きは {free}、必要なのは {needed}"),
+    "the drive couldn't be checked ({error})": (
+        "não foi possível verificar a unidade ({error})", "no se pudo comprobar la unidad ({error})",
+        "das Laufwerk konnte nicht geprüft werden ({error})", "le disque n'a pas pu être vérifié ({error})",
+        "impossibile controllare l'unità ({error})", "не удалось проверить накопитель ({error})",
+        "无法检查该磁盘（{error}）", "ドライブを確認できなかった（{error}）"),
+    "{path} has data": (
+        "{path} contém dados", "{path} contiene datos", "{path} enthält Daten", "{path} contient des données",
+        "{path} contiene dati", "на {path} есть данные", "{path} 上有数据", "{path} にデータがある"),
+    "mount failed": (
+        "falha ao montar", "error al montar", "Einhängen fehlgeschlagen", "échec du montage",
+        "montaggio non riuscito", "не удалось смонтировать", "挂载失败", "マウントに失敗"),
+    "PorteuX ISO file": (
+        "Arquivo ISO do PorteuX", "Archivo ISO de PorteuX", "PorteuX-ISO-Datei", "Fichier ISO de PorteuX",
+        "File ISO di PorteuX", "ISO-файл PorteuX", "PorteuX ISO 文件", "PorteuX の ISO ファイル"),
+    "Cancel": ("Cancelar", "Cancelar", "Abbrechen", "Annuler", "Annulla", "Отмена", "取消", "キャンセル"),
+    "Open": ("Abrir", "Abrir", "Öffnen", "Ouvrir", "Apri", "Открыть", "打开", "開く"),
+    "ISO images": (
+        "Imagens ISO", "Imágenes ISO", "ISO-Abbilder", "Images ISO", "Immagini ISO", "Образы ISO", "ISO 镜像",
+        "ISO イメージ"),
+    "The installer must run as root.": (
+        "O instalador precisa ser executado como root.", "El instalador debe ejecutarse como root.",
+        "Das Installationsprogramm muss als root laufen.", "L'installateur doit être lancé en tant que root.",
+        "Il programma di installazione deve essere eseguito come root.", "Установщик нужно запускать от имени root.",
+        "安装程序必须以 root 身份运行。", "インストーラーは root で実行する必要があります。"),
+    "Run it with sudo or as root.": (
+        "Execute com sudo ou como root.", "Ejecútelo con sudo o como root.", "Mit sudo oder als root starten.",
+        "Lancez-le avec sudo ou en tant que root.", "Eseguilo con sudo o come root.",
+        "Запустите его через sudo или от root.", "请使用 sudo 或以 root 身份运行。", "sudo を使うか root で実行してください。"),
+    "PorteuX Installer": (
+        "Instalador do PorteuX", "Instalador de PorteuX", "PorteuX-Installation", "Installateur de PorteuX",
+        "Installazione di PorteuX", "Установщик PorteuX", "PorteuX 安装程序", "PorteuX インストーラー"),
+    "1. PorteuX ISO": (
+        "1. ISO do PorteuX", "1. ISO de PorteuX", "1. PorteuX-ISO", "1. ISO de PorteuX", "1. ISO di PorteuX",
+        "1. ISO PorteuX", "1. PorteuX ISO", "1. PorteuX の ISO"),
+    "PorteuX ISO file downloaded": (
+        "Arquivo ISO do PorteuX baixado", "Archivo ISO de PorteuX descargado", "Heruntergeladene PorteuX-ISO-Datei",
+        "Fichier ISO de PorteuX téléchargé", "File ISO di PorteuX scaricato", "Скачанный ISO-файл PorteuX",
+        "下载的 PorteuX ISO 文件", "ダウンロードした PorteuX の ISO ファイル"),
+    "Open…": ("Abrir…", "Abrir…", "Öffnen…", "Ouvrir…", "Apri…", "Открыть…", "打开…", "開く…"),
+    "2. Destination": (
+        "2. Destino", "2. Destino", "2. Ziel", "2. Destination", "2. Destinazione", "2. Куда установить",
+        "2. 目标位置", "2. インストール先"),
+    "Storage unit where PorteuX will be installed": (
+        "Unidade de armazenamento onde o PorteuX será instalado", "Unidad de almacenamiento donde se instalará PorteuX",
+        "Speichergerät, auf dem PorteuX installiert wird", "Périphérique de stockage où PorteuX sera installé",
+        "Unità di archiviazione in cui verrà installato PorteuX", "Накопитель, на который будет установлен PorteuX",
+        "将安装 PorteuX 的存储设备", "PorteuX をインストールする記憶装置"),
+    "The drives running this system are not listed.": (
+        "As unidades usadas por este sistema não aparecem na lista.",
+        "Las unidades que usa este sistema no aparecen en la lista.",
+        "Laufwerke, auf denen dieses System läuft, werden nicht angezeigt.",
+        "Les disques utilisés par ce système ne sont pas listés.",
+        "Le unità usate da questo sistema non sono elencate.",
+        "Накопители, с которых работает эта система, не показаны.",
+        "未列出当前系统正在使用的磁盘。", "このシステムが動作しているドライブは表示されません。"),
+    "Refresh": ("Atualizar", "Actualizar", "Aktualisieren", "Actualiser", "Aggiorna", "Обновить", "刷新", "更新"),
+    "Keep partitions and files (no formatting)": (
+        "Manter partições e arquivos (sem formatar)", "Conservar particiones y archivos (sin formatear)",
+        "Partitionen und Dateien behalten (ohne Formatieren)", "Conserver les partitions et les fichiers (sans formatage)",
+        "Mantieni partizioni e file (senza formattare)", "Сохранить разделы и файлы (без форматирования)",
+        "保留分区和文件（不格式化）", "パーティションとファイルを残す（フォーマットしない）"),
+    "Erase the drive and create new partitions": (
+        "Apagar a unidade e criar novas partições", "Borrar la unidad y crear particiones nuevas",
+        "Laufwerk löschen und neue Partitionen anlegen", "Effacer le disque et créer de nouvelles partitions",
+        "Cancella l'unità e crea nuove partizioni", "Стереть накопитель и создать новые разделы",
+        "清除磁盘并创建新分区", "ドライブを消去して新しいパーティションを作る"),
+    "{size} MB FAT32 for booting, the rest for PorteuX": (
+        "{size} MB em FAT32 para a inicialização, o resto para o PorteuX",
+        "{size} MB en FAT32 para el arranque, el resto para PorteuX",
+        "{size} MB FAT32 zum Starten, der Rest für PorteuX",
+        "{size} Mo en FAT32 pour le démarrage, le reste pour PorteuX",
+        "{size} MB FAT32 per l'avvio, il resto per PorteuX",
+        "{size} МБ FAT32 для загрузки, остальное для PorteuX",
+        "{size} MB FAT32 用于启动，其余空间给 PorteuX", "起動用に {size} MB の FAT32、残りは PorteuX 用"),
+    "Install": ("Instalar", "Instalar", "Installieren", "Installer", "Installa", "Установить", "安装", "インストール"),
+    "Missing tools:": (
+        "Ferramentas ausentes:", "Faltan herramientas:", "Fehlende Programme:", "Outils manquants :",
+        "Strumenti mancanti:", "Не хватает программ:", "缺少工具：", "不足しているツール："),
+    "This is not a PorteuX ISO": (
+        "Este não é um ISO do PorteuX", "Esto no es una ISO de PorteuX", "Das ist keine PorteuX-ISO",
+        "Ce n'est pas une ISO de PorteuX", "Questa non è una ISO di PorteuX", "Это не ISO PorteuX",
+        "这不是 PorteuX ISO", "PorteuX の ISO ではありません"),
+    "Missing:": ("Faltando:", "Falta:", "Fehlt:", "Manquant :", "Mancante:", "Отсутствует:", "缺少：", "不足："),
+    "Couldn't open the ISO": (
+        "Não foi possível abrir o ISO", "No se pudo abrir la ISO", "Die ISO konnte nicht geöffnet werden",
+        "Impossible d'ouvrir l'ISO", "Impossibile aprire la ISO", "Не удалось открыть ISO", "无法打开 ISO",
+        "ISO を開けませんでした"),
+    "Checking the drive…": (
+        "Verificando a unidade…", "Comprobando la unidad…", "Laufwerk wird geprüft…", "Vérification du disque…",
+        "Controllo dell'unità…", "Проверка накопителя…", "正在检查磁盘…", "ドライブを確認中…"),
+    "Choose the PorteuX ISO first.": (
+        "Escolha primeiro o ISO do PorteuX.", "Elija primero la ISO de PorteuX.", "Zuerst die PorteuX-ISO wählen.",
+        "Choisissez d'abord l'ISO de PorteuX.", "Scegli prima la ISO di PorteuX.", "Сначала выберите ISO PorteuX.",
+        "请先选择 PorteuX ISO。", "先に PorteuX の ISO を選んでください。"),
+    "Choose a drive first.": (
+        "Escolha primeiro uma unidade.", "Elija primero una unidad.", "Zuerst ein Laufwerk wählen.",
+        "Choisissez d'abord un disque.", "Scegli prima un'unità.", "Сначала выберите накопитель.",
+        "请先选择磁盘。", "先にドライブを選んでください。"),
+    "No formatting needed: /boot and /EFI go to {boot}, /porteux to {data} ({fs}).": (
+        "Não é preciso formatar: /boot e /EFI vão para {boot}, /porteux para {data} ({fs}).",
+        "No hace falta formatear: /boot y /EFI van a {boot}, /porteux a {data} ({fs}).",
+        "Kein Formatieren nötig: /boot und /EFI kommen auf {boot}, /porteux auf {data} ({fs}).",
+        "Pas besoin de formater : /boot et /EFI vont sur {boot}, /porteux sur {data} ({fs}).",
+        "Nessuna formattazione necessaria: /boot e /EFI vanno su {boot}, /porteux su {data} ({fs}).",
+        "Форматирование не нужно: /boot и /EFI будут на {boot}, /porteux — на {data} ({fs}).",
+        "无需格式化：/boot 和 /EFI 放在 {boot}，/porteux 放在 {data}（{fs}）。",
+        "フォーマット不要：/boot と /EFI は {boot}、/porteux は {data}（{fs}）に入ります。"),
+    "Your files are kept.": (
+        "Seus arquivos serão mantidos.", "Sus archivos se conservan.", "Ihre Dateien bleiben erhalten.",
+        "Vos fichiers sont conservés.", "I tuoi file vengono mantenuti.", "Ваши файлы сохранятся.",
+        "您的文件会保留。", "ファイルはそのまま残ります。"),
+    "Your files are kept, old PorteuX files are moved to {folder}.": (
+        "Seus arquivos serão mantidos, os arquivos antigos do PorteuX vão para {folder}.",
+        "Sus archivos se conservan; los archivos antiguos de PorteuX se mueven a {folder}.",
+        "Ihre Dateien bleiben erhalten, alte PorteuX-Dateien werden nach {folder} verschoben.",
+        "Vos fichiers sont conservés, les anciens fichiers de PorteuX sont déplacés dans {folder}.",
+        "I tuoi file vengono mantenuti, i vecchi file di PorteuX vengono spostati in {folder}.",
+        "Ваши файлы сохранятся, старые файлы PorteuX будут перемещены в {folder}.",
+        "您的文件会保留，旧的 PorteuX 文件会移到 {folder}。",
+        "ファイルはそのまま残り、古い PorteuX のファイルは {folder} に移動されます。"),
+    "Your files are kept, but the existing /boot and /EFI/BOOT folders are moved to {folder}.": (
+        "Seus arquivos serão mantidos, mas as pastas /boot e /EFI/BOOT existentes vão para {folder}.",
+        "Sus archivos se conservan, pero las carpetas /boot y /EFI/BOOT existentes se mueven a {folder}.",
+        "Ihre Dateien bleiben erhalten, aber die vorhandenen Ordner /boot und /EFI/BOOT werden nach {folder} verschoben.",
+        "Vos fichiers sont conservés, mais les dossiers /boot et /EFI/BOOT existants sont déplacés dans {folder}.",
+        "I tuoi file vengono mantenuti, ma le cartelle /boot e /EFI/BOOT esistenti vengono spostate in {folder}.",
+        "Ваши файлы сохранятся, но существующие папки /boot и /EFI/BOOT будут перемещены в {folder}.",
+        "您的文件会保留，但现有的 /boot 和 /EFI/BOOT 文件夹会移到 {folder}。",
+        "ファイルはそのまま残りますが、既存の /boot と /EFI/BOOT フォルダーは {folder} に移動されます。"),
+    "Not available: {reason}.": (
+        "Indisponível: {reason}.", "No disponible: {reason}.", "Nicht verfügbar: {reason}.",
+        "Indisponible : {reason}.", "Non disponibile: {reason}.", "Недоступно: {reason}.", "不可用：{reason}。",
+        "利用できません：{reason}。"),
+    "PorteuX will be installed on {drive}.": (
+        "O PorteuX será instalado em {drive}.", "PorteuX se instalará en {drive}.",
+        "PorteuX wird auf {drive} installiert.", "PorteuX sera installé sur {drive}.",
+        "PorteuX verrà installato su {drive}.", "PorteuX будет установлен на {drive}.",
+        "PorteuX 将安装到 {drive}。", "PorteuX を {drive} にインストールします。"),
+    "Other systems on this drive may stop booting.": (
+        "Outros sistemas nesta unidade podem deixar de iniciar.",
+        "Otros sistemas de esta unidad podrían dejar de arrancar.",
+        "Andere Systeme auf diesem Laufwerk starten danach eventuell nicht mehr.",
+        "Les autres systèmes de ce disque risquent de ne plus démarrer.",
+        "Altri sistemi su questa unità potrebbero non avviarsi più.",
+        "Другие системы на этом накопителе могут перестать загружаться.",
+        "此磁盘上的其他系统可能无法再启动。",
+        "このドライブ上のほかのシステムが起動しなくなる可能性があります。"),
+    "The drive's boot code is replaced, so other systems on it may stop booting on BIOS computers.": (
+        "O código de inicialização da unidade será substituído, então outros sistemas nela podem deixar de iniciar em computadores BIOS.",
+        "Se reemplaza el código de arranque de la unidad, así que otros sistemas en ella podrían dejar de arrancar en equipos BIOS.",
+        "Der Bootcode des Laufwerks wird ersetzt, andere Systeme darauf starten auf BIOS-Computern eventuell nicht mehr.",
+        "Le code d'amorçage du disque est remplacé : les autres systèmes qu'il contient risquent de ne plus démarrer sur les ordinateurs BIOS.",
+        "Il codice di avvio dell'unità viene sostituito, quindi altri sistemi presenti potrebbero non avviarsi più sui computer BIOS.",
+        "Загрузочный код накопителя будет заменён, поэтому другие системы на нём могут перестать загружаться на компьютерах с BIOS.",
+        "磁盘的引导代码会被替换，其中的其他系统可能无法在 BIOS 电脑上启动。",
+        "ドライブのブートコードが置き換えられるため、BIOS のパソコンでほかのシステムが起動しなくなる可能性があります。"),
+    "Install without formatting": (
+        "Instalar sem formatar", "Instalar sin formatear", "Ohne Formatieren installieren", "Installer sans formater",
+        "Installa senza formattare", "Установка без форматирования", "不格式化直接安装", "フォーマットせずにインストール"),
+    "The boot files don't fit in the boot partition": (
+        "Os arquivos de inicialização não cabem na partição de inicialização",
+        "Los archivos de arranque no caben en la partición de arranque",
+        "Die Startdateien passen nicht in die Startpartition",
+        "Les fichiers de démarrage ne tiennent pas dans la partition de démarrage",
+        "I file di avvio non entrano nella partizione di avvio",
+        "Загрузочные файлы не помещаются в загрузочный раздел",
+        "启动文件放不进启动分区", "起動用ファイルが起動パーティションに収まりません"),
+    "They need {size}.": (
+        "Eles precisam de {size}.", "Necesitan {size}.", "Sie benötigen {size}.", "Ils nécessitent {size}.",
+        "Richiedono {size}.", "Им нужно {size}.", "它们需要 {size}。", "{size} 必要です。"),
+    "The drive is too small": (
+        "A unidade é pequena demais", "La unidad es demasiado pequeña", "Das Laufwerk ist zu klein",
+        "Le disque est trop petit", "L'unità è troppo piccola", "Накопитель слишком мал", "磁盘太小",
+        "ドライブの容量が足りません"),
+    "It needs at least {size}.": (
+        "São necessários pelo menos {size}.", "Se necesitan al menos {size}.", "Es werden mindestens {size} benötigt.",
+        "Il faut au moins {size}.", "Servono almeno {size}.", "Нужно не меньше {size}.", "至少需要 {size}。",
+        "少なくとも {size} 必要です。"),
+    "This drive is not supported": (
+        "Esta unidade não é compatível", "Esta unidad no es compatible", "Dieses Laufwerk wird nicht unterstützt",
+        "Ce disque n'est pas pris en charge", "Questa unità non è supportata", "Этот накопитель не поддерживается",
+        "不支持此磁盘", "このドライブには対応していません"),
+    "Only drives with 512-byte sectors can boot in BIOS mode.": (
+        "Só unidades com setores de 512 bytes iniciam no modo BIOS.",
+        "Solo las unidades con sectores de 512 bytes arrancan en modo BIOS.",
+        "Nur Laufwerke mit 512-Byte-Sektoren starten im BIOS-Modus.",
+        "Seuls les disques à secteurs de 512 octets démarrent en mode BIOS.",
+        "Solo le unità con settori da 512 byte si avviano in modalità BIOS.",
+        "В режиме BIOS загружаются только накопители с секторами по 512 байт.",
+        "只有 512 字节扇区的磁盘才能以 BIOS 模式启动。",
+        "BIOS モードで起動できるのは 512 バイトセクターのドライブだけです。"),
+    "Erase drive": (
+        "Apagar unidade", "Borrar unidad", "Laufwerk löschen", "Effacer le disque", "Cancella unità",
+        "Стереть накопитель", "清除磁盘", "ドライブを消去"),
+    "Everything on {drive} will be erased.": (
+        "Tudo em {drive} será apagado.", "Se borrará todo lo que hay en {drive}.", "Alles auf {drive} wird gelöscht.",
+        "Tout le contenu de {drive} sera effacé.", "Tutto il contenuto di {drive} verrà cancellato.",
+        "Всё на {drive} будет стёрто.", "{drive} 上的所有内容都将被清除。", "{drive} の内容はすべて消去されます。"),
+    "Erase and install": (
+        "Apagar e instalar", "Borrar e instalar", "Löschen und installieren", "Effacer et installer",
+        "Cancella e installa", "Стереть и установить", "清除并安装", "消去してインストール"),
+    "All data on {drive} will be erased.": (
+        "Todos os dados em {drive} serão apagados.", "Se borrarán todos los datos de {drive}.",
+        "Alle Daten auf {drive} werden gelöscht.", "Toutes les données de {drive} seront effacées.",
+        "Tutti i dati su {drive} verranno cancellati.", "Все данные на {drive} будут стёрты.",
+        "{drive} 上的所有数据都将被清除。", "{drive} のデータはすべて消去されます。"),
+    "This can't be undone.": (
+        "Isso não pode ser desfeito.", "No se puede deshacer.", "Das kann nicht rückgängig gemacht werden.",
+        "Cette action est irréversible.", "L'operazione non può essere annullata.", "Это нельзя отменить.",
+        "此操作无法撤销。", "元に戻せません。"),
+    "Type {word} to confirm:": (
+        "Digite {word} para confirmar:", "Escriba {word} para confirmar:", "Zum Bestätigen {word} eingeben:",
+        "Tapez {word} pour confirmer :", "Digita {word} per confermare:", "Введите {word} для подтверждения:",
+        "输入 {word} 以确认：", "確認のため {word} と入力してください："),
+    "erase": ("apagar", "borrar", "löschen", "effacer", "cancella", "стереть", "清除", "消去"),
+    "Unmounting the drive": (
+        "Desmontando a unidade", "Desmontando la unidad", "Laufwerk wird ausgehängt", "Démontage du disque",
+        "Smontaggio dell'unità", "Отключение накопителя", "正在卸载磁盘", "ドライブをアンマウント中"),
+    "Creating partitions": (
+        "Criando partições", "Creando particiones", "Partitionen werden angelegt", "Création des partitions",
+        "Creazione delle partizioni", "Создание разделов", "正在创建分区", "パーティションを作成中"),
+    "Formatting {dev} as {fs}": (
+        "Formatando {dev} como {fs}", "Formateando {dev} como {fs}", "{dev} wird als {fs} formatiert",
+        "Formatage de {dev} en {fs}", "Formattazione di {dev} come {fs}", "Форматирование {dev} в {fs}",
+        "正在将 {dev} 格式化为 {fs}", "{dev} を {fs} でフォーマット中"),
+    "Moving old PorteuX files": (
+        "Movendo arquivos antigos do PorteuX", "Moviendo archivos antiguos de PorteuX",
+        "Alte PorteuX-Dateien werden verschoben", "Déplacement des anciens fichiers de PorteuX",
+        "Spostamento dei vecchi file di PorteuX", "Перемещение старых файлов PorteuX",
+        "正在移动旧的 PorteuX 文件", "古い PorteuX のファイルを移動中"),
+    "Copying files ({done} of {total})": (
+        "Copiando arquivos ({done} de {total})", "Copiando archivos ({done} de {total})",
+        "Dateien werden kopiert ({done} von {total})", "Copie des fichiers ({done} sur {total})",
+        "Copia dei file ({done} di {total})", "Копирование файлов ({done} из {total})",
+        "正在复制文件（{done} / {total}）", "ファイルをコピー中（{done} / {total}）"),
+    "Setting permissions": (
+        "Ajustando permissões", "Ajustando permisos", "Berechtigungen werden gesetzt", "Réglage des permissions",
+        "Impostazione dei permessi", "Настройка прав доступа", "正在设置权限", "権限を設定中"),
+    "Saving the PorteuX partition ID in the initrd": (
+        "Salvando o ID da partição do PorteuX no initrd", "Guardando el ID de la partición de PorteuX en el initrd",
+        "PorteuX-Partitions-ID wird im initrd gespeichert",
+        "Enregistrement de l'ID de la partition PorteuX dans l'initrd",
+        "Salvataggio dell'ID della partizione di PorteuX nell'initrd", "Запись ID раздела PorteuX в initrd",
+        "正在把 PorteuX 分区 ID 写入 initrd", "PorteuX パーティションの ID を initrd に保存中"),
+    "Installing extlinux": (
+        "Instalando o extlinux", "Instalando extlinux", "extlinux wird installiert", "Installation d'extlinux",
+        "Installazione di extlinux", "Установка extlinux", "正在安装 extlinux", "extlinux をインストール中"),
+    "Writing remaining data to the drive": (
+        "Gravando os dados restantes na unidade", "Escribiendo los datos restantes en la unidad",
+        "Restliche Daten werden auf das Laufwerk geschrieben", "Écriture des données restantes sur le disque",
+        "Scrittura dei dati rimanenti sull'unità", "Запись оставшихся данных на накопитель",
+        "正在将剩余数据写入磁盘", "残りのデータをドライブに書き込み中"),
+    "Installing the BIOS bootloader": (
+        "Instalando o carregador de inicialização BIOS", "Instalando el cargador de arranque BIOS",
+        "BIOS-Bootloader wird installiert", "Installation du chargeur d'amorçage BIOS",
+        "Installazione del bootloader BIOS", "Установка загрузчика BIOS", "正在安装 BIOS 引导程序",
+        "BIOS ブートローダーをインストール中"),
+    "Done": ("Concluído", "Listo", "Fertig", "Terminé", "Fatto", "Готово", "完成", "完了"),
+    "Installation failed": (
+        "A instalação falhou", "La instalación falló", "Installation fehlgeschlagen", "L'installation a échoué",
+        "Installazione non riuscita", "Установка не удалась", "安装失败", "インストールに失敗しました"),
+    "'{cmd}' failed with exit code {code}.": (
+        "'{cmd}' falhou com o código {code}.", "'{cmd}' falló con el código {code}.",
+        "'{cmd}' ist mit Code {code} fehlgeschlagen.", "'{cmd}' a échoué avec le code {code}.",
+        "'{cmd}' non riuscito con codice {code}.", "'{cmd}' завершился с кодом {code}.",
+        "'{cmd}' 失败，退出码 {code}。", "'{cmd}' がコード {code} で失敗しました。"),
+    "Couldn't unmount {target}. Close any program using it and try again.": (
+        "Não foi possível desmontar {target}. Feche os programas que o usam e tente de novo.",
+        "No se pudo desmontar {target}. Cierre los programas que lo usan e inténtelo de nuevo.",
+        "{target} konnte nicht ausgehängt werden. Programme schließen, die es nutzen, und erneut versuchen.",
+        "Impossible de démonter {target}. Fermez les programmes qui l'utilisent et réessayez.",
+        "Impossibile smontare {target}. Chiudi i programmi che lo usano e riprova.",
+        "Не удалось отмонтировать {target}. Закройте программы, которые его используют, и попробуйте снова.",
+        "无法卸载 {target}。请关闭正在使用它的程序后重试。",
+        "{target} をアンマウントできませんでした。使用中のプログラムを閉じてやり直してください。"),
+    "The new partitions didn't show up. Unplug and plug the drive, then try again.": (
+        "As novas partições não apareceram. Desconecte e reconecte a unidade e tente de novo.",
+        "Las particiones nuevas no aparecieron. Desconecte y vuelva a conectar la unidad e inténtelo de nuevo.",
+        "Die neuen Partitionen sind nicht erschienen. Laufwerk ab- und wieder anstecken und erneut versuchen.",
+        "Les nouvelles partitions n'apparaissent pas. Débranchez puis rebranchez le disque et réessayez.",
+        "Le nuove partizioni non sono comparse. Scollega e ricollega l'unità, poi riprova.",
+        "Новые разделы не появились. Отключите и снова подключите накопитель, затем попробуйте ещё раз.",
+        "新分区没有出现。请拔下并重新插入磁盘后重试。",
+        "新しいパーティションが表示されません。ドライブを抜き差ししてからやり直してください。"),
+    "Couldn't mount {dev} with write access.": (
+        "Não foi possível montar {dev} com permissão de escrita.", "No se pudo montar {dev} con permiso de escritura.",
+        "{dev} konnte nicht beschreibbar eingehängt werden.", "Impossible de monter {dev} en écriture.",
+        "Impossibile montare {dev} in scrittura.", "Не удалось смонтировать {dev} для записи.",
+        "无法以可写方式挂载 {dev}。", "{dev} を書き込み可能でマウントできませんでした。"),
+    "Couldn't unmount {target}.": (
+        "Não foi possível desmontar {target}.", "No se pudo desmontar {target}.",
+        "{target} konnte nicht ausgehängt werden.", "Impossible de démonter {target}.",
+        "Impossibile smontare {target}.", "Не удалось отмонтировать {target}.", "无法卸载 {target}。",
+        "{target} をアンマウントできませんでした。"),
+    "The initrd looks broken (no linuxrc).": (
+        "O initrd parece corrompido (sem linuxrc).", "El initrd parece dañado (sin linuxrc).",
+        "Das initrd scheint beschädigt (kein linuxrc).", "L'initrd semble endommagé (pas de linuxrc).",
+        "L'initrd sembra danneggiato (manca linuxrc).", "initrd, похоже, повреждён (нет linuxrc).",
+        "initrd 似乎已损坏（缺少 linuxrc）。", "initrd が壊れているようです（linuxrc がない）。"),
+    "Couldn't find extlinux and mbr.bin in {file}.": (
+        "Não foi possível encontrar extlinux e mbr.bin em {file}.", "No se encontraron extlinux y mbr.bin en {file}.",
+        "extlinux und mbr.bin wurden in {file} nicht gefunden.", "Impossible de trouver extlinux et mbr.bin dans {file}.",
+        "Impossibile trovare extlinux e mbr.bin in {file}.", "Не удалось найти extlinux и mbr.bin в {file}.",
+        "在 {file} 中找不到 extlinux 和 mbr.bin。", "{file} に extlinux と mbr.bin が見つかりませんでした。"),
+    "core.img is too big to fit before the first partition.": (
+        "O core.img é grande demais para caber antes da primeira partição.",
+        "core.img es demasiado grande para caber antes de la primera partición.",
+        "core.img ist zu groß für den Platz vor der ersten Partition.",
+        "core.img est trop grand pour tenir avant la première partition.",
+        "core.img è troppo grande per stare prima della prima partizione.",
+        "core.img слишком велик и не помещается перед первым разделом.",
+        "core.img 太大，放不进第一个分区之前的空间。",
+        "core.img が大きすぎて最初のパーティションの前に収まりません。"),
+    "Couldn't read the UUID of {dev}.": (
+        "Não foi possível ler o UUID de {dev}.", "No se pudo leer el UUID de {dev}.",
+        "Die UUID von {dev} konnte nicht gelesen werden.", "Impossible de lire l'UUID de {dev}.",
+        "Impossibile leggere l'UUID di {dev}.", "Не удалось прочитать UUID {dev}.", "无法读取 {dev} 的 UUID。",
+        "{dev} の UUID を読み取れませんでした。"),
+    "{file} isn't a makeself archive.": (
+        "{file} não é um arquivo makeself.", "{file} no es un archivo makeself.", "{file} ist kein makeself-Archiv.",
+        "{file} n'est pas une archive makeself.", "{file} non è un archivio makeself.",
+        "{file} не является архивом makeself.", "{file} 不是 makeself 压缩包。", "{file} は makeself アーカイブではありません。"),
+    "A log was saved to {log}. Do you want to open it?": (
+        "Um registro foi salvo em {log}. Deseja abri-lo?", "Se guardó un registro en {log}. ¿Desea abrirlo?",
+        "Ein Protokoll wurde unter {log} gespeichert. Möchten Sie es öffnen?",
+        "Un journal a été enregistré dans {log}. Voulez-vous l'ouvrir ?",
+        "È stato salvato un registro in {log}. Vuoi aprirlo?", "Журнал сохранён в {log}. Открыть его?",
+        "日志已保存到 {log}。要打开吗？", "ログを {log} に保存しました。開きますか？"),
+    "Open log": (
+        "Abrir registro", "Abrir registro", "Protokoll öffnen", "Ouvrir le journal", "Apri registro",
+        "Открыть журнал", "打开日志", "ログを開く"),
+    "Close": ("Fechar", "Cerrar", "Schließen", "Fermer", "Chiudi", "Закрыть", "关闭", "閉じる"),
+    "PorteuX was installed": (
+        "O PorteuX foi instalado", "PorteuX se instaló", "PorteuX wurde installiert", "PorteuX a été installé",
+        "PorteuX è stato installato", "PorteuX установлен", "PorteuX 已安装", "PorteuX をインストールしました"),
+    "You can unplug {drive} now. Set your computer to boot from this drive.": (
+        "Você já pode desconectar {drive}. Configure o computador para iniciar por esta unidade.",
+        "Ya puede desconectar {drive}. Configure el equipo para arrancar desde esta unidad.",
+        "{drive} kann jetzt abgezogen werden. Stellen Sie den Computer so ein, dass er von diesem Laufwerk startet.",
+        "Vous pouvez débrancher {drive}. Réglez l'ordinateur pour qu'il démarre sur ce disque.",
+        "Ora puoi scollegare {drive}. Imposta il computer per avviarsi da questa unità.",
+        "Теперь можно отключить {drive}. Настройте компьютер на загрузку с этого накопителя.",
+        "现在可以拔下 {drive}。请将电脑设置为从此磁盘启动。",
+        "{drive} を取り外せます。このドライブから起動するようにパソコンを設定してください。"),
+}
 
 
 def main():
@@ -1015,6 +1555,7 @@ def main():
             os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
         else:
             os.environ.pop("LD_LIBRARY_PATH", None)
+    set_language()
     if sys.argv[1:] == ["--choose"]:
         path = choose_iso()
         if path:
@@ -1024,6 +1565,8 @@ def main():
     os.environ["PATH"] = os.environ.get("PATH", "") + ":/sbin:/usr/sbin:/usr/local/sbin"
     window = Installer(sys.argv[1] if len(sys.argv) > 1 else None)
     window.show_all()
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal_add(GLib.PRIORITY_DEFAULT, signum, lambda *_: window.destroy() or GLib.SOURCE_REMOVE)
     Gtk.main()
 
 
