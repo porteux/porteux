@@ -51,12 +51,14 @@ install -Dm644 $CWD/sddm.pam $PKG/etc/pam.d/sddm
 install -Dm644 $CWD/sddm-autologin.pam $PKG/etc/pam.d/sddm-autologin
 install -Dm644 $CWD/sddm-greeter.pam $PKG/etc/pam.d/sddm-greeter
 
-cat << "EOF" >> $PKG/usr/share/sddm/scripts/Xsetup
-OPENGL_VERSION=$(LANG=C glxinfo |grep '^OpenGL version string: ' |head -n 1 |sed -e 's/^OpenGL version string: \([0-9]\).*$/\1/g')
-if [ "$OPENGL_VERSION" -lt 2 ]; then
-  QT_XCB_FORCE_SOFTWARE_OPENGL=1
-  export QT_XCB_FORCE_SOFTWARE_OPENGL
-fi
+mkdir -p $PKG/etc/sddm.conf.d
+cat << "EOF" > $PKG/etc/sddm.conf.d/10-wayland.conf
+[General]
+DisplayServer=wayland
+GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+
+[Wayland]
+CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
 EOF
 
 mv $PKG/usr/bin/sddm $PKG/usr/bin/sddm.bin
