@@ -33,15 +33,11 @@ build() {
 		--prefix=/usr \
 		--libdir=/usr/lib${SYSTEM_BITS} \
 		--with-platlibdir=lib${SYSTEM_BITS} \
-		--enable-ipv6 \
-		--with-computed-gotos \
 		--with-lto \
 		--with-dbmliborder=gdbm:ndbm \
 		--with-system-expat \
 		--enable-loadable-sqlite-extensions \
 		--without-ensurepip \
-		--with-tzpath=/usr/share/zoneinfo \
-		--build=$ARCH-slackware-linux \
 		py_cv_module__tkinter=disabled \
 		${@:2}
 }

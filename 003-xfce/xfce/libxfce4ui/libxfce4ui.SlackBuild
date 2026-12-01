@@ -1,7 +1,5 @@
 #!/bin/bash
 
-source "$BUILDER_UTILS_PATH/latest-from-github.sh"
-
 PRGNAM=libxfce4ui
 
 CWD=$(dirname "$0")
@@ -14,30 +12,14 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-DOWNLOADVERSION=$(curl -fs --max-time 10 https://gitlab.xfce.org/xfce/${PRGNAM}/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
-	if [[ "$ALLOW_TEST" == "yes" ]]; then
-		head -1
-	else
-		while read -r version; do
-			minor=$(echo "$version" | cut -d. -f2)
-			if (( minor % 2 == 0 )); then
-				echo "$version"
-				break
-			fi
-		done
-	fi
-})
-if [ "$DOWNLOADVERSION" ]; then
-	wget https://gitlab.xfce.org/xfce/${PRGNAM}/-/archive/${DOWNLOADVERSION}/${PRGNAM}-${DOWNLOADVERSION}.tar.gz
-else
-	[[ "$ALLOW_TEST" == "yes" ]] || ODD_MINOR="|$ODD_MINOR_RELEASES"
-	DOWNLOADVERSION=$(get_latest_version_tag_from_github "xfce-mirror" ${PRGNAM} "^xfce-|pre${ODD_MINOR}")
-	wget https://github.com/xfce-mirror/${PRGNAM}/archive/refs/tags/${DOWNLOADVERSION}.tar.gz -O ${PRGNAM}-${DOWNLOADVERSION}.tar.gz
-fi
-VERSION=$(echo $DOWNLOADVERSION | rev | cut -d '-' -f 1 | rev)
+[[ "$ALLOW_TEST" == "yes" ]] && MINOR='[0-9]+' || MINOR='[0-9]*[02468]'
+BRANCH=$(curl -fsL https://archive.xfce.org/src/xfce/${PRGNAM}/ | grep -oP "href=\"\K[0-9]+\.${MINOR}(?=/\")" | sort -Vr | head -1)
+TARBALL=$(curl -fsL https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/ | grep -oP "href=\"\K${PRGNAM}-[0-9.]+[0-9]\.tar\.\w+(?=\")" | sort -Vr | head -1)
+VERSION=$(echo $TARBALL | grep -oP "^${PRGNAM}-\K[0-9.]+[0-9]")
+wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 
-tar xf $PRGNAM-$DOWNLOADVERSION.tar.?z*
-cd $PRGNAM-$DOWNLOADVERSION
+tar xf $TARBALL
+cd $PRGNAM-$VERSION
 
 for i in $CWD/*.patch; do
 	patch -p1 < "$i"
@@ -70,7 +52,7 @@ else
 	NM=gcc-nm \
 	RANLIB=gcc-ranlib \
 	CFLAGS="$GCC_CFLAGS" \
-	./autogen.sh \
+	./configure \
 		--prefix=/usr \
 		--libdir=/usr/lib${SYSTEM_BITS} \
 		--sysconfdir=/etc \

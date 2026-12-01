@@ -1,7 +1,5 @@
 #!/bin/bash
 
-source "$BUILDER_UTILS_PATH/latest-from-github.sh"
-
 PRGNAM=xfce4-notifyd
 
 CWD=$(dirname "$0")
@@ -14,17 +12,13 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-DOWNLOADVERSION=$(curl -fs --max-time 10 https://gitlab.xfce.org/apps/${PRGNAM}/-/tags?format=atom | grep ' <title>' | grep -v pre | grep -v 4.21 | sort -V -r | head -1 | cut -d '>' -f 2 | cut -d '<' -f 1)
-if [ "$DOWNLOADVERSION" ]; then
-	wget https://gitlab.xfce.org/apps/${PRGNAM}/-/archive/${DOWNLOADVERSION}/${PRGNAM}-${DOWNLOADVERSION}.tar.gz
-else
-	DOWNLOADVERSION=$(get_latest_version_tag_from_github "xfce-mirror" ${PRGNAM} "pre|4.21")
-	wget https://github.com/xfce-mirror/${PRGNAM}/archive/refs/tags/${DOWNLOADVERSION}.tar.gz -O ${PRGNAM}-${DOWNLOADVERSION}.tar.gz
-fi
-VERSION=$(echo $DOWNLOADVERSION | rev | cut -d '-' -f 1 | rev)
+BRANCH=$(curl -fsL https://archive.xfce.org/src/apps/${PRGNAM}/ | grep -oP 'href="\K[0-9]+\.[0-9]+(?=/")' | sort -Vr | head -1)
+TARBALL=$(curl -fsL https://archive.xfce.org/src/apps/${PRGNAM}/${BRANCH}/ | grep -oP "href=\"\K${PRGNAM}-[0-9.]+[0-9]\.tar\.\w+(?=\")" | sort -Vr | head -1)
+VERSION=$(echo $TARBALL | grep -oP "^${PRGNAM}-\K[0-9.]+[0-9]")
+wget https://archive.xfce.org/src/apps/${PRGNAM}/${BRANCH}/${TARBALL}
 
-tar xf $PRGNAM-$DOWNLOADVERSION.tar.?z*
-cd $PRGNAM-$DOWNLOADVERSION
+tar xf $TARBALL
+cd $PRGNAM-$VERSION
 
 sed -i "s|subdir('tests')|#subdir('tests')|g" meson.build
 

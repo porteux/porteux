@@ -40,8 +40,7 @@ CFLAGS="$GCC_CFLAGS" \
 	--bindir=/bin \
 	--enable-install-program=arch \
 	--with-openssl=no \
-	--enable-no-install-program=hostname,kill,uptime \
-	--build=$ARCH-slackware-linux
+	--enable-no-install-program=hostname,kill,uptime
 
 make -j${NUMBER_THREADS} install DESTDIR=$PKG
 
