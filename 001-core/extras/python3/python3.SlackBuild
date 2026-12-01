@@ -15,7 +15,9 @@ cd $TMP
 BRANCH_VERSION=$(curl -s $REPOSITORY/d/ | grep -o 'python3-[0-9][0-9.]*-' | head -n1 | cut -d '-' -f 2 | cut -d '.' -f 1,2)
 [ -n "$BRANCH_VERSION" ] || { echo "Error: cannot detect python3 version from $REPOSITORY." >&2; exit 1; }
 
-VERSION=$(curl -s https://www.python.org/ftp/python/ | grep -oP "href=\"\K${BRANCH_VERSION//./\\.}\.[0-9]+(?=/\")" | sort -V -r | head -n1)
+VERSION=$(curl -s https://www.python.org/ftp/python/ | grep -oP "href=\"\K${BRANCH_VERSION//./\\.}\.[0-9]+(?=/\")" | sort -V -r | while read -r candidate; do
+	curl -sfI https://www.python.org/ftp/python/$candidate/Python-$candidate.tar.xz > /dev/null && { echo $candidate; break; }
+done)
 [ -n "$VERSION" ] || { echo "Error: cannot detect latest Python $BRANCH_VERSION version from python.org." >&2; exit 1; }
 
 wget https://www.python.org/ftp/python/$VERSION/Python-$VERSION.tar.xz
@@ -28,7 +30,8 @@ cd Python-$VERSION
 build() {
 	mkdir -p $TMP/build-$1
 	cd $TMP/build-$1
-	CFLAGS_NODIST="${GCC_CFLAGS/-fipa-reorder-for-locality/}" \
+	local flags="${GCC_CFLAGS/-fipa-reorder-for-locality/}"
+	CFLAGS_NODIST="${flags/-fno-semantic-interposition/}" \
 	../Python-$VERSION/configure \
 		--prefix=/usr \
 		--libdir=/usr/lib${SYSTEM_BITS} \
@@ -48,6 +51,7 @@ make -j${NUMBER_THREADS} libpython3.so pybuilddir.txt
 build static --enable-optimizations
 make -j${NUMBER_THREADS}
 make install DESTDIR=$PKG TEST_MODULES=no
+ln -sf python3 $PKG/usr/bin/python
 
 cp -a $TMP/build-shared/{libpython$BRANCH_VERSION.so.1.0,libpython3.so} $PKG/usr/lib${SYSTEM_BITS}
 cp $TMP/build-shared/$(cat $TMP/build-shared/pybuilddir.txt)/_sysconfigdata_*.py $PKG/usr/lib${SYSTEM_BITS}/python$BRANCH_VERSION

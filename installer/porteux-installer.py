@@ -671,7 +671,7 @@ class Installer(Gtk.Window):
         GLib.idle_add(self.load_initial_source, initial_source)
 
     def on_delete(self, *_):
-        if self.analyzing and not self.busy:
+        if self.busy or self.analyzing:
             self.quit_requested = True
         return self.busy or self.analyzing
 
@@ -751,6 +751,9 @@ class Installer(Gtk.Window):
 
     def chosen(self, path):
         self.busy = False
+        if self.quit_requested and not self.analyzing:
+            self.destroy()
+            return
         if path:
             self.use_iso(path)
         self.update_state()
