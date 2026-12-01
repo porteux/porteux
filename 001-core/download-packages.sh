@@ -164,7 +164,6 @@ download_package "pcre2" &
 download_package "pkgtools" &
 download_package "popt" &
 download_package "ppp" &
-download_package "python3" &
 download_package "python-urllib3" &
 download_package "readline" &
 download_package "rpcbind" &

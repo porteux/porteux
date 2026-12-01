@@ -63,6 +63,7 @@ for package in \
 	7zip \
 	rpm \
 	wget2 \
+	python3 \
 ; do
 bash $SCRIPT_PATH/extras/${package}/${package}.SlackBuild || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
@@ -262,7 +263,6 @@ rm usr/bin/wpa_gui
 rm usr/dict
 rm usr/lib${SYSTEM_BITS}/libicutest.*
 rm usr/lib${SYSTEM_BITS}/libqgpgme.so*
-rm usr/lib${SYSTEM_BITS}/python*/lib-dynload/_tkinter*
 rm usr/lib${SYSTEM_BITS}/whiptcl.so
 rm usr/libexec/samba/rpcd_*
 rm usr/sbin/make-kernel-backup
@@ -285,38 +285,10 @@ rm -fr usr/lib${SYSTEM_BITS}/services
 rm -fr usr/lib${SYSTEM_BITS}/systemd
 rm -fr usr/lib/ldscripts
 rm -fr usr/lib/modprobe.d
-rm -fr usr/lib*/python*/__phello__
 rm -fr usr/lib*/python*/config-*-x86_64-linux-gnu
-rm -fr usr/lib*/python*/idlelib
-rm -fr usr/lib*/python*/lib2to3
-rm -fr usr/lib*/python*/site-packages/build
-rm -fr usr/lib*/python*/site-packages/c-analyzer
-rm -fr usr/lib*/python*/site-packages/cases_generator
-rm -fr usr/lib*/python*/site-packages/ccbench
-rm -fr usr/lib*/python*/site-packages/clinic
-rm -fr usr/lib*/python*/site-packages/demo
-rm -fr usr/lib*/python*/site-packages/freeze
-rm -fr usr/lib*/python*/site-packages/gdb
-rm -fr usr/lib*/python*/site-packages/i18n
-rm -fr usr/lib*/python*/site-packages/importbench
-rm -fr usr/lib*/python*/site-packages/iobench
 rm -fr usr/lib*/python*/site-packages/libmount
-rm -fr usr/lib*/python*/site-packages/msi
-rm -fr usr/lib*/python*/site-packages/nuget
-rm -fr usr/lib*/python*/site-packages/patchcheck
-rm -fr usr/lib*/python*/site-packages/peg_generator
 rm -fr usr/lib*/python*/site-packages/rpm
 rm -fr usr/lib*/python*/site-packages/samba
-rm -fr usr/lib*/python*/site-packages/scripts
-rm -fr usr/lib*/python*/site-packages/ssl
-rm -fr usr/lib*/python*/site-packages/stringbench
-rm -fr usr/lib*/python*/site-packages/tsan
-rm -fr usr/lib*/python*/site-packages/tz
-rm -fr usr/lib*/python*/site-packages/unicode
-rm -fr usr/lib*/python*/site-packages/unittestgui
-rm -fr usr/lib*/python*/site-packages/wasm
-rm -fr usr/lib*/python*/tkinter
-rm -fr usr/lib*/python*/turtledemo
 rm -fr usr/lib*/python*/unittest/__pycache__/
 rm -fr usr/lib/udev
 rm -fr usr/local
