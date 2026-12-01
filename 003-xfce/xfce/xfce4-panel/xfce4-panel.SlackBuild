@@ -1,5 +1,7 @@
 #!/bin/bash
 
+source "$BUILDER_UTILS_PATH/latest-from-github.sh"
+
 PRGNAM=xfce4-panel
 
 CWD=$(dirname "$0")
@@ -12,7 +14,7 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-DOWNLOADVERSION=$(curl -s https://gitlab.xfce.org/xfce/${PRGNAM}/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
+DOWNLOADVERSION=$(curl -fs --max-time 10 https://gitlab.xfce.org/xfce/${PRGNAM}/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
 	if [[ "$ALLOW_TEST" == "yes" ]]; then
 		head -1
 	else
@@ -25,8 +27,14 @@ DOWNLOADVERSION=$(curl -s https://gitlab.xfce.org/xfce/${PRGNAM}/-/tags?format=a
 		done
 	fi
 })
+if [ "$DOWNLOADVERSION" ]; then
+	wget https://gitlab.xfce.org/xfce/${PRGNAM}/-/archive/${DOWNLOADVERSION}/${PRGNAM}-${DOWNLOADVERSION}.tar.gz
+else
+	[[ "$ALLOW_TEST" == "yes" ]] || ODD_MINOR="|$ODD_MINOR_RELEASES"
+	DOWNLOADVERSION=$(get_latest_version_tag_from_github "xfce-mirror" ${PRGNAM} "^xfce-|pre${ODD_MINOR}")
+	wget https://github.com/xfce-mirror/${PRGNAM}/archive/refs/tags/${DOWNLOADVERSION}.tar.gz -O ${PRGNAM}-${DOWNLOADVERSION}.tar.gz
+fi
 VERSION=$(echo $DOWNLOADVERSION | rev | cut -d '-' -f 1 | rev)
-wget https://gitlab.xfce.org/xfce/${PRGNAM}/-/archive/${DOWNLOADVERSION}/${PRGNAM}-${DOWNLOADVERSION}.tar.gz
 
 tar xf $PRGNAM-$DOWNLOADVERSION.tar.?z*
 cd $PRGNAM-$DOWNLOADVERSION

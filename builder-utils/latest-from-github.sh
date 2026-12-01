@@ -1,6 +1,6 @@
 #!/bin/bash
 
-ODD_MINOR_RELEASES='^v?[0-9]+\.[0-9]*[13579]\.'
+ODD_MINOR_RELEASES='(^v?|-)[0-9]+\.[0-9]*[13579]\.'
 
 download_master_from_github() {
 	local owner="$1"

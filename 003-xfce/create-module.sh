@@ -9,23 +9,28 @@ set_flags "$MODULE_NAME"
 source "$BUILDER_UTILS_PATH/cache-files.sh"
 source "$BUILDER_UTILS_PATH/generic-strip.sh"
 source "$BUILDER_UTILS_PATH/helper.sh"
+source "$BUILDER_UTILS_PATH/latest-from-github.sh"
 
 elevate_if_needed "$0" "$@"
 
-LATEST_VERSION=$(curl -s https://gitlab.xfce.org/xfce/libxfce4util/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
+LATEST_TAG=$(curl -fs --max-time 10 https://gitlab.xfce.org/xfce/libxfce4util/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
 	if [[ "$ALLOW_TEST" == "yes" ]]; then
-		version=$(head -1)
-		echo "$version" | cut -d '-' -f 2 | cut -d '.' -f-2
+		head -1
 	else
 		while read -r version; do
 			minor=$(echo "$version" | cut -d. -f2)
 			if (( minor % 2 == 0 )); then
-				echo "$version" | cut -d '-' -f 2 | cut -d '.' -f-2
+				echo "$version"
 				break
 			fi
 		done
 	fi
 })
+if [ -z "$LATEST_TAG" ]; then
+	[[ "$ALLOW_TEST" == "yes" ]] || ODD_MINOR="|$ODD_MINOR_RELEASES"
+	LATEST_TAG=$(get_latest_version_tag_from_github "xfce-mirror" "libxfce4util" "^xfce-|pre${ODD_MINOR}")
+fi
+LATEST_VERSION=$(echo "$LATEST_TAG" | cut -d '-' -f 2 | cut -d '.' -f-2)
 [ "$LATEST_VERSION" ] || { echo "Error: could not detect Xfce version." >&2; exit 1; }
 echo -e "Building Xfce ${LATEST_VERSION} based on Slackware ${SLACKWARE_VERSION} ${ARCH}...\n"
 MODULE_NAME="$MODULE_NAME-${LATEST_VERSION}"
