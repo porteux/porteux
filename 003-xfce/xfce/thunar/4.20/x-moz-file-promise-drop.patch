@@ -3,10 +3,10 @@ the image (e.g. a Wikipedia File: page) in text/uri-list. If Firefox also offers
 application/x-moz-file-promise-url with an http(s) image address, use that.
 
 diff --git a/thunar/thunar-dnd.c b/thunar/thunar-dnd.c
-index fe7e37d5f..bd30d3f8d 100644
+index fe7e37d5f..7aa99bd55 100644
 --- a/thunar/thunar-dnd.c
 +++ b/thunar/thunar-dnd.c
-@@ -308,3 +308,38 @@ thunar_dnd_get_octet_stream_name (GdkAtom target)
+@@ -308,3 +308,44 @@ thunar_dnd_get_octet_stream_name (GdkAtom target)
  
    return name;
  }
@@ -21,12 +21,16 @@ index fe7e37d5f..bd30d3f8d 100644
 +                              GList           **file_list)
 +{
 +  GdkAtom moz = gdk_atom_intern_static_string ("application/x-moz-file-promise-url");
-+  gchar  *uri;
++  gint    length = gtk_selection_data_get_length (selection_data);
++  gchar  *uri = NULL;
 +
 +  if (gtk_selection_data_get_target (selection_data) == moz)
 +    {
-+      uri = g_utf16_to_utf8 ((const gunichar2 *) gtk_selection_data_get_data (selection_data),
-+                             gtk_selection_data_get_length (selection_data) / 2, NULL, NULL, NULL);
++      if (*file_list == NULL)
++        return FALSE;
++
++      if (length > 0)
++        uri = g_utf16_to_utf8 ((const gunichar2 *) gtk_selection_data_get_data (selection_data), length / 2, NULL, NULL, NULL);
 +      if (uri != NULL && (g_str_has_prefix (uri, "http://") || g_str_has_prefix (uri, "https://")))
 +        {
 +          thunar_g_list_free_full (*file_list);
@@ -37,9 +41,11 @@ index fe7e37d5f..bd30d3f8d 100644
 +    }
 +
 +  thunar_g_list_free_full (*file_list);
-+  *file_list = thunar_g_file_list_new_from_string ((const gchar *) gtk_selection_data_get_data (selection_data));
++  *file_list = NULL;
++  if (gtk_selection_data_get_format (selection_data) == 8 && length > 0)
++    *file_list = thunar_g_file_list_new_from_string ((const gchar *) gtk_selection_data_get_data (selection_data));
 +
-+  if (g_list_find (gdk_drag_context_list_targets (context), GDK_ATOM_TO_POINTER (moz)) == NULL)
++  if (*file_list == NULL || g_list_find (gdk_drag_context_list_targets (context), GDK_ATOM_TO_POINTER (moz)) == NULL)
 +    return TRUE;
 +
 +  gtk_drag_get_data (widget, context, moz, timestamp);
@@ -64,7 +70,7 @@ index f2ffaf030..b478072c2 100644
  
  #endif /* !__THUNAR_DND_H__ */
 diff --git a/thunar/thunar-location-button.c b/thunar/thunar-location-button.c
-index 6ad045a56..014b58277 100644
+index 6ad045a56..603425f5d 100644
 --- a/thunar/thunar-location-button.c
 +++ b/thunar/thunar-location-button.c
 @@ -269,6 +269,7 @@ thunar_location_button_init (ThunarLocationButton *button)
@@ -75,20 +81,28 @@ index 6ad045a56..014b58277 100644
    g_signal_connect (G_OBJECT (button), "button-press-event", G_CALLBACK (thunar_location_button_button_press_event), NULL);
    g_signal_connect (G_OBJECT (button), "button-release-event", G_CALLBACK (thunar_location_button_button_release_event), NULL);
    g_signal_connect (G_OBJECT (button), "drag-drop", G_CALLBACK (thunar_location_button_drag_drop), NULL);
-@@ -710,8 +711,9 @@ thunar_location_button_drag_data_received (GtkWidget        *button,
+@@ -710,8 +711,8 @@ thunar_location_button_drag_data_received (GtkWidget        *button,
    if (G_LIKELY (!location_button->drop_data_ready))
      {
        /* extract the URI list from the selection data (if valid) */
 -      if (gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0)
 -        location_button->drop_file_list = thunar_g_file_list_new_from_string ((const gchar *) gtk_selection_data_get_data (selection_data));
-+      if (gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0
-+          && !thunar_dnd_receive_file_list (button, context, selection_data, timestamp, &location_button->drop_file_list))
++      if (!thunar_dnd_receive_file_list (button, context, selection_data, timestamp, &location_button->drop_file_list))
 +        return;
  
        /* reset the state */
        location_button->drop_data_ready = TRUE;
+@@ -771,7 +772,7 @@ thunar_location_button_drag_leave (GtkWidget      *button,
+     }
+ 
+   /* reset the "drop data ready" status and free the path list */
+-  if (G_LIKELY (location_button->drop_data_ready))
++  if (G_LIKELY (location_button->drop_data_ready || location_button->drop_file_list != NULL))
+     {
+       thunar_g_list_free_full (location_button->drop_file_list);
+       location_button->drop_data_ready = FALSE;
 diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
-index d4b9100fa..5582a4689 100644
+index d4b9100fa..d6c3a0ef7 100644
 --- a/thunar/thunar-shortcuts-view.c
 +++ b/thunar/thunar-shortcuts-view.c
 @@ -250,6 +250,7 @@ static const GtkTargetEntry drag_targets[] = {
@@ -99,20 +113,33 @@ index d4b9100fa..5582a4689 100644
  };
  
  /* #XfceGtkActionEntrys provided by this widget */
-@@ -781,8 +782,9 @@ thunar_shortcuts_view_drag_data_received (GtkWidget        *widget,
+@@ -781,8 +782,13 @@ thunar_shortcuts_view_drag_data_received (GtkWidget        *widget,
    if (G_LIKELY (!view->drop_data_ready))
      {
        /* extract the URI list from the selection data (if valid) */
 -      if (info == TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0)
 -        view->drop_file_list = thunar_g_file_list_new_from_string ((const gchar *) gtk_selection_data_get_data (selection_data));
-+      if (info == TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0
++      if (info == TEXT_URI_LIST
 +          && !thunar_dnd_receive_file_list (widget, context, selection_data, timestamp, &view->drop_file_list))
-+        return;
++        {
++          if (!view->drop_occurred)
++            gdk_drag_status (context, 0, timestamp);
++          return;
++        }
  
        /* reset the state */
        view->drop_data_ready = TRUE;
+@@ -1047,7 +1053,7 @@ thunar_shortcuts_view_drag_leave (GtkWidget      *widget,
+   g_object_set (G_OBJECT (view->icon_renderer), "drop-file", NULL, NULL);
+ 
+   /* reset the "drop data ready" status and free the URI list */
+-  if (G_LIKELY (view->drop_data_ready))
++  if (G_LIKELY (view->drop_data_ready || view->drop_file_list != NULL))
+     {
+       thunar_g_list_free_full (view->drop_file_list);
+       view->drop_data_ready = FALSE;
 diff --git a/thunar/thunar-standard-view.c b/thunar/thunar-standard-view.c
-index e5f969390..2e47ea7be 100644
+index e5f969390..7382ac7c9 100644
 --- a/thunar/thunar-standard-view.c
 +++ b/thunar/thunar-standard-view.c
 @@ -517,6 +517,7 @@ static const GtkTargetEntry drop_targets[] =
@@ -129,14 +156,23 @@ index e5f969390..2e47ea7be 100644
        /* extract the URI list from the selection data (if valid) */
 -      if (info == TARGET_TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0)
 -        standard_view->priv->drop_file_list = thunar_g_file_list_new_from_string ((gchar *) gtk_selection_data_get_data (selection_data));
-+      if (info == TARGET_TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0
++      if (info == TARGET_TEXT_URI_LIST
 +          && !thunar_dnd_receive_file_list (view, context, selection_data, timestamp, &standard_view->priv->drop_file_list))
 +        return;
  
        /* reset the state */
        standard_view->priv->drop_data_ready = TRUE;
+@@ -3618,7 +3620,7 @@ thunar_standard_view_drag_leave (GtkWidget          *widget,
+     }
+ 
+   /* reset the "drop data ready" status and free the URI list */
+-  if (G_LIKELY (standard_view->priv->drop_data_ready))
++  if (G_LIKELY (standard_view->priv->drop_data_ready || standard_view->priv->drop_file_list != NULL))
+     {
+       thunar_g_list_free_full (standard_view->priv->drop_file_list);
+       standard_view->priv->drop_file_list = NULL;
 diff --git a/thunar/thunar-tree-view.c b/thunar/thunar-tree-view.c
-index a12512d4d..6794484d4 100644
+index a12512d4d..4feb26057 100644
 --- a/thunar/thunar-tree-view.c
 +++ b/thunar/thunar-tree-view.c
 @@ -278,6 +278,7 @@ struct _ThunarTreeView
@@ -153,9 +189,18 @@ index a12512d4d..6794484d4 100644
        /* extract the URI list from the selection data (if valid) */
 -      if (info == TARGET_TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0)
 -        view->drop_file_list = thunar_g_file_list_new_from_string ((const gchar *) gtk_selection_data_get_data (selection_data));
-+      if (info == TARGET_TEXT_URI_LIST && gtk_selection_data_get_format (selection_data) == 8 && gtk_selection_data_get_length (selection_data) > 0
++      if (info == TARGET_TEXT_URI_LIST
 +          && !thunar_dnd_receive_file_list (widget, context, selection_data, timestamp, &view->drop_file_list))
 +        return;
  
        /* reset the state */
        view->drop_data_ready = TRUE;
+@@ -1132,7 +1134,7 @@ thunar_tree_view_drag_leave (GtkWidget      *widget,
+   g_object_set (G_OBJECT (view->icon_renderer), "drop-file", NULL, NULL);
+ 
+   /* reset the "drop data ready" status and free the URI list */
+-  if (G_LIKELY (view->drop_data_ready))
++  if (G_LIKELY (view->drop_data_ready || view->drop_file_list != NULL))
+     {
+       thunar_g_list_free_full (view->drop_file_list);
+       view->drop_data_ready = FALSE;
