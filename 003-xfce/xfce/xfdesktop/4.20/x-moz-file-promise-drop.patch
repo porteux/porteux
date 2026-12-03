@@ -1,12 +1,13 @@
 Drop the real image when dragging it from Firefox, which puts the link around
-the image (e.g. a Wikipedia File: page) in text/uri-list. If Firefox also offers
-application/x-moz-file-promise-url with an http(s) image address, use that.
+the image in text/uri-list. Use application/x-moz-file-promise-url instead and
+download it directly. If the server refuses (e.g. Cloudflare), save the image
+Firefox sent as PNG.
 
 diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
-index db4da259..ac6d365e 100644
+index 04512d8..d92b2df 100644
 --- a/src/xfdesktop-file-icon-manager.c
 +++ b/src/xfdesktop-file-icon-manager.c
-@@ -348,6 +348,7 @@ static const GtkTargetEntry drop_targets[] = {
+@@ -349,6 +349,7 @@ static const GtkTargetEntry drop_targets[] = {
      { XDND_DIRECT_SAVE0_NAME, 0, TARGET_XDND_DIRECT_SAVE0 },
      { APPLICATION_OCTET_STREAM_NAME, 0, TARGET_APPLICATION_OCTET_STREAM },
      { NETSCAPE_URL_NAME, 0, TARGET_NETSCAPE_URL, },
@@ -14,34 +15,152 @@ index db4da259..ac6d365e 100644
  };
  
  static XfdesktopClipboardManager *clipboard_manager = NULL;
-@@ -3393,9 +3394,28 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+@@ -3009,6 +3010,8 @@ update_xds_property(GdkDragContext *context, GdkAtom type, const gchar *value) {
+                         strlen(value));
+ }
+ 
++static gboolean handle_image_drop_data(MonitorData *mdata, gint x, gint y);
++
+ static gboolean
+ handle_files_drop_data(MonitorData *mdata,
+                        GdkDragContext *context,
+@@ -3043,6 +3046,11 @@ handle_files_drop_data(MonitorData *mdata,
+                                                        file_list,
+                                                        mdata->fmanager->gscreen,
+                                                        GTK_WINDOW(toplevel));
++            } else if ((selected_action == GDK_ACTION_COPY || selected_action == GDK_ACTION_MOVE)
++                       && g_object_get_data(G_OBJECT(file_list->data), "xfdesktop-dnd-image") != NULL
++                       && icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest))
++            {
++                drop_ok = handle_image_drop_data(mdata, x, y);
+             } else if (icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
+                 gint cur_row = -1, cur_col = -1;
+                 if (mdata->fmanager->icon_on_drop_dest == mdata->fmanager->desktop_icon) {
+@@ -3400,9 +3408,46 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
                  mdata->fmanager->dragged_files = get_dragged_files_for_icons(mdata, context, data);
                  mdata->fmanager->drag_data_received = TRUE;
              } else if (info == TARGET_TEXT_URI_LIST) {
 -                gchar *uri_list = g_strndup((gchar *)gtk_selection_data_get_data(data), gtk_selection_data_get_length(data));
 -                mdata->fmanager->dragged_files = xfdesktop_file_utils_file_list_from_string(uri_list);
 +                GdkAtom moz = gdk_atom_intern_static_string("application/x-moz-file-promise-url");
-+                gboolean is_moz = gtk_selection_data_get_target(data) == moz;
++                GdkAtom png = gdk_atom_intern_static_string("image/png");
++                GdkAtom target = gtk_selection_data_get_target(data);
++                GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
++                gboolean is_moz = target == moz;
++                gboolean is_http = FALSE;
 +                gint length = gtk_selection_data_get_length(data);
 +                gchar *uri_list = NULL;
 +
-+                if (!is_moz) {
++                gtk_target_list_remove(targets, png);
++
++                if (target == png) {
++                    if (mdata->fmanager->dragged_files != NULL && length > 0) {
++                        g_object_set_data_full(G_OBJECT(mdata->fmanager->dragged_files->data), "xfdesktop-dnd-image",
++                                               g_bytes_new(gtk_selection_data_get_data(data), length), (GDestroyNotify)g_bytes_unref);
++                    }
++                } else if (!is_moz) {
 +                    uri_list = g_strndup((gchar *)gtk_selection_data_get_data(data), length);
 +                } else if (length > 0) {
 +                    uri_list = g_utf16_to_utf8((const gunichar2 *)gtk_selection_data_get_data(data), length / 2, NULL, NULL, NULL);
++                    is_http = uri_list != NULL && (g_str_has_prefix(uri_list, "http://") || g_str_has_prefix(uri_list, "https://"));
 +                }
 +
-+                if (uri_list != NULL && (!is_moz || g_str_has_prefix(uri_list, "http://") || g_str_has_prefix(uri_list, "https://"))) {
++                if (uri_list != NULL && (!is_moz || is_http)) {
 +                    g_list_free_full(mdata->fmanager->dragged_files, g_object_unref);
 +                    mdata->fmanager->dragged_files = xfdesktop_file_utils_file_list_from_string(uri_list);
 +                }
                  g_free(uri_list);
 +
-+                if (!is_moz && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(moz)) != NULL) {
++                if (!is_moz && target != png && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(moz)) != NULL) {
 +                    gtk_drag_get_data(icon_view, context, moz, time_);
++                    return;
++                }
++
++                if (is_http && mdata->fmanager->dragged_files != NULL && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(png)) != NULL) {
++                    gtk_target_list_add(targets, png, 0, TARGET_TEXT_URI_LIST);
++                    gtk_drag_get_data(icon_view, context, png, time_);
 +                    return;
 +                }
 +
                  mdata->fmanager->drag_data_received = TRUE;
              }
          }
+@@ -3460,6 +3505,78 @@ set_save_destination(MonitorData *mdata, const gchar *filename, gint x, gint y)
+     }
+ }
+ 
++typedef struct {
++    XfdesktopFileIconManager *fmanager;
++    XfdesktopIconPositionConfig *position_config;
++    GFile *dest;
++    GFile *png_dest;
++} ImageDropData;
++
++static void
++image_drop_written(GObject *source, GAsyncResult *res, gpointer data) {
++    GError *error = NULL;
++
++    if (!g_file_replace_contents_finish(G_FILE(source), res, NULL, &error)) {
++        show_xds_drop_error(G_FILE(source), error);
++        g_error_free(error);
++    }
++}
++
++static void
++image_drop_loaded(GObject *source, GAsyncResult *res, gpointer data) {
++    ImageDropData *idata = data;
++    GFile *dest = idata->dest;
++    GFile *unused = idata->png_dest;
++    gchar *contents;
++    gsize length;
++    GBytes *bytes;
++
++    if (g_file_load_contents_finish(G_FILE(source), res, &contents, &length, NULL, NULL)) {
++        bytes = g_bytes_new_take(contents, length);
++    } else {
++        bytes = g_bytes_ref(g_object_get_data(source, "xfdesktop-dnd-image"));
++        dest = idata->png_dest;
++        unused = idata->dest;
++    }
++
++    if (!g_file_equal(dest, unused)) {
++        xfdesktop_icon_position_configs_remove_icon(idata->fmanager->position_configs, idata->position_config, g_file_peek_path(unused));
++    }
++    g_file_replace_contents_bytes_async(dest, bytes, NULL, FALSE, G_FILE_CREATE_NONE, NULL, image_drop_written, NULL);
++
++    g_bytes_unref(bytes);
++    g_object_unref(idata->fmanager);
++    g_object_unref(idata->dest);
++    g_object_unref(idata->png_dest);
++    g_free(idata);
++}
++
++static gboolean
++handle_image_drop_data(MonitorData *mdata, gint x, gint y) {
++    GFile *source = mdata->fmanager->dragged_files->data;
++    gchar *name = g_file_get_basename(source);
++    gchar *dot = strrchr(name, '.');
++    ImageDropData *idata = g_new0(ImageDropData, 1);
++
++    idata->fmanager = g_object_ref(mdata->fmanager);
++    idata->position_config = mdata->position_config;
++    set_save_destination(mdata, name, x, y);
++    idata->dest = g_object_ref(mdata->fmanager->xdnd_direct_save_destination);
++
++    if (dot != NULL && dot != name) {
++        *dot = '\0';
++    }
++    gchar *png_name = g_strconcat(name, ".png", NULL);
++    set_save_destination(mdata, png_name, x, y);
++    idata->png_dest = g_object_ref(mdata->fmanager->xdnd_direct_save_destination);
++
++    g_file_load_contents_async(source, NULL, image_drop_loaded, idata);
++
++    g_free(png_name);
++    g_free(name);
++    return TRUE;
++}
++
+ static gboolean
+ handle_named_octet_stream_drop(MonitorData *mdata, GdkAtom target, gint x, gint y) {
+     if (!icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {

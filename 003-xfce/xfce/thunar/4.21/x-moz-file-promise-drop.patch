@@ -1,12 +1,95 @@
 Drop the real image when dragging it from Firefox, which puts the link around
-the image (e.g. a Wikipedia File: page) in text/uri-list. If Firefox also offers
-application/x-moz-file-promise-url with an http(s) image address, use that.
+the image in text/uri-list. Use application/x-moz-file-promise-url instead and
+download it directly. If the server refuses (e.g. Cloudflare), save the image
+Firefox sent as PNG.
 
 diff --git a/thunar/thunar-dnd.c b/thunar/thunar-dnd.c
-index 43fd541d6..ba3fbebe0 100644
+index 43fd541..e1a0602 100644
 --- a/thunar/thunar-dnd.c
 +++ b/thunar/thunar-dnd.c
-@@ -304,3 +304,44 @@ thunar_dnd_get_octet_stream_name (GdkAtom target)
+@@ -24,6 +24,7 @@
+ #include "thunar/thunar-dnd.h"
+ #include "thunar/thunar-gtk-extensions.h"
+ #include "thunar/thunar-private.h"
++#include "thunar/thunar-util.h"
+ #include "thunarx/thunarx.h"
+ 
+ #include <libxfce4util/libxfce4util.h>
+@@ -183,6 +184,58 @@ thunar_dnd_ask (GtkWidget    *widget,
+ 
+ 
+ 
++static void
++thunar_dnd_image_loaded (GObject      *object,
++                         GAsyncResult *result,
++                         gpointer      user_data)
++{
++  ThunarFile        *folder = g_object_get_data (object, "thunar-dnd-folder");
++  GBytes            *bytes = g_object_get_data (object, "thunar-dnd-image");
++  gchar             *name = g_file_get_basename (G_FILE (object));
++  gchar             *contents;
++  gsize              length;
++  gchar             *ext;
++  gchar             *unique;
++  GFile             *dest;
++  GFileOutputStream *stream;
++  GError            *error = NULL;
++
++  if (g_file_load_contents_finish (G_FILE (object), result, &contents, &length, NULL, NULL))
++    {
++      bytes = g_bytes_new_take (contents, length);
++    }
++  else
++    {
++      bytes = g_bytes_ref (bytes);
++      ext = thunar_util_str_get_extension (name);
++      if (ext != NULL)
++        *ext = '\0';
++      ext = name;
++      name = g_strconcat (ext, ".png", NULL);
++      g_free (ext);
++    }
++
++  unique = thunar_util_next_new_file_name (folder, name, THUNAR_NEXT_FILE_NAME_MODE_COPY, FALSE);
++  dest = g_file_get_child (thunar_file_get_file (folder), unique);
++  stream = g_file_create (dest, G_FILE_CREATE_NONE, NULL, &error);
++  if (stream == NULL
++      || !g_output_stream_write_all (G_OUTPUT_STREAM (stream), g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes), NULL, NULL, &error)
++      || !g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, &error))
++    {
++      thunar_dialogs_show_error (user_data, error, _("Failed to save \"%s\""), unique);
++      g_error_free (error);
++    }
++
++  g_clear_object (&stream);
++  g_object_unref (dest);
++  g_free (unique);
++  g_free (name);
++  g_bytes_unref (bytes);
++  g_object_unref (user_data);
++}
++
++
++
+ /**
+  * thunar_dnd_perform:
+  * @widget            : the #GtkWidget on which the drop was done.
+@@ -221,7 +274,13 @@ thunar_dnd_perform (GtkWidget    *widget,
+   application = thunar_application_get ();
+ 
+   /* check if the file is a directory */
+-  if (thunar_file_is_directory (file))
++  if (thunar_file_is_directory (file) && (action == GDK_ACTION_COPY || action == GDK_ACTION_MOVE)
++      && file_list != NULL && g_object_get_data (G_OBJECT (file_list->data), "thunar-dnd-image") != NULL)
++    {
++      g_object_set_data_full (G_OBJECT (file_list->data), "thunar-dnd-folder", g_object_ref (file), g_object_unref);
++      g_file_load_contents_async (file_list->data, NULL, thunar_dnd_image_loaded, g_object_ref (widget));
++    }
++  else if (thunar_file_is_directory (file))
+     {
+       /* perform the given directory operation */
+       switch (action)
+@@ -304,3 +363,65 @@ thunar_dnd_get_octet_stream_name (GdkAtom target)
  
    return name;
  }
@@ -20,9 +103,22 @@ index 43fd541d6..ba3fbebe0 100644
 +                              guint             timestamp,
 +                              GList           **file_list)
 +{
-+  GdkAtom moz = gdk_atom_intern_static_string ("application/x-moz-file-promise-url");
-+  gint    length = gtk_selection_data_get_length (selection_data);
-+  gchar  *uri = NULL;
++  GdkAtom        moz = gdk_atom_intern_static_string ("application/x-moz-file-promise-url");
++  GdkAtom        png = gdk_atom_intern_static_string ("image/png");
++  GtkTargetList *targets = gtk_drag_dest_get_target_list (widget);
++  gint           length = gtk_selection_data_get_length (selection_data);
++  gchar         *uri = NULL;
++  guint          info;
++
++  gtk_target_list_remove (targets, png);
++
++  if (gtk_selection_data_get_target (selection_data) == png)
++    {
++      if (*file_list != NULL && length > 0)
++        g_object_set_data_full (G_OBJECT ((*file_list)->data), "thunar-dnd-image",
++                                g_bytes_new (gtk_selection_data_get_data (selection_data), length), (GDestroyNotify) g_bytes_unref);
++      return TRUE;
++    }
 +
 +  if (gtk_selection_data_get_target (selection_data) == moz)
 +    {
@@ -35,6 +131,14 @@ index 43fd541d6..ba3fbebe0 100644
 +        {
 +          thunar_g_list_free_full (*file_list);
 +          *file_list = thunar_g_file_list_new_from_string (uri);
++          if (*file_list != NULL && g_list_find (gdk_drag_context_list_targets (context), GDK_ATOM_TO_POINTER (png)) != NULL
++              && gtk_target_list_find (targets, gdk_atom_intern_static_string ("text/uri-list"), &info))
++            {
++              gtk_target_list_add (targets, png, 0, info);
++              gtk_drag_get_data (widget, context, png, timestamp);
++              g_free (uri);
++              return FALSE;
++            }
 +        }
 +      g_free (uri);
 +      return TRUE;
@@ -52,7 +156,7 @@ index 43fd541d6..ba3fbebe0 100644
 +  return FALSE;
 +}
 diff --git a/thunar/thunar-dnd.h b/thunar/thunar-dnd.h
-index f2ffaf030..b478072c2 100644
+index f2ffaf0..b478072 100644
 --- a/thunar/thunar-dnd.h
 +++ b/thunar/thunar-dnd.h
 @@ -40,6 +40,13 @@ thunar_dnd_perform (GtkWidget    *widget,
@@ -70,7 +174,7 @@ index f2ffaf030..b478072c2 100644
  
  #endif /* !__THUNAR_DND_H__ */
 diff --git a/thunar/thunar-location-button.c b/thunar/thunar-location-button.c
-index 8e7135fb8..8d2281ba3 100644
+index 8e7135f..8d2281b 100644
 --- a/thunar/thunar-location-button.c
 +++ b/thunar/thunar-location-button.c
 @@ -265,6 +265,7 @@ thunar_location_button_init (ThunarLocationButton *button)
@@ -102,7 +206,7 @@ index 8e7135fb8..8d2281ba3 100644
        thunar_g_list_free_full (location_button->drop_file_list);
        location_button->drop_data_ready = FALSE;
 diff --git a/thunar/thunar-shortcuts-view.c b/thunar/thunar-shortcuts-view.c
-index f9f860413..35d9e6bcc 100644
+index f9f8604..35d9e6b 100644
 --- a/thunar/thunar-shortcuts-view.c
 +++ b/thunar/thunar-shortcuts-view.c
 @@ -250,6 +250,7 @@ static const GtkTargetEntry drag_targets[] = {
@@ -139,7 +243,7 @@ index f9f860413..35d9e6bcc 100644
        thunar_g_list_free_full (view->drop_file_list);
        view->drop_data_ready = FALSE;
 diff --git a/thunar/thunar-standard-view.c b/thunar/thunar-standard-view.c
-index 8fd9c380f..2adb6f97a 100644
+index 8fd9c38..2adb6f9 100644
 --- a/thunar/thunar-standard-view.c
 +++ b/thunar/thunar-standard-view.c
 @@ -535,6 +535,7 @@ static const GtkTargetEntry drop_targets[] =
@@ -173,7 +277,7 @@ index 8fd9c380f..2adb6f97a 100644
        thunar_g_list_free_full (standard_view->priv->drop_file_list);
        standard_view->priv->drop_file_list = NULL;
 diff --git a/thunar/thunar-tree-view.c b/thunar/thunar-tree-view.c
-index a1c6d88c8..6ce1f6e1f 100644
+index a1c6d88..6ce1f6e 100644
 --- a/thunar/thunar-tree-view.c
 +++ b/thunar/thunar-tree-view.c
 @@ -283,6 +283,7 @@ struct _ThunarTreeView
