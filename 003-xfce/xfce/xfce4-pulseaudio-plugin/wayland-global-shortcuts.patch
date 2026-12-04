@@ -1,3 +1,5 @@
+Global shortcuts through the XDG portal on Wayland, rebound when the portal restarts.
+
 diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/meson.build ../xfce4-pulseaudio-plugin-0.5.1/panel-plugin/meson.build
 --- xfce4-pulseaudio-plugin-0.5.1/panel-plugin/meson.build	2025-04-24 21:25:07.000000000 +0200
 +++ xfce4-pulseaudio-plugin-0.5.1/panel-plugin/meson.build	2026-11-06 13:44:47.163167100 +0100
@@ -83,7 +85,7 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/pulseaudio-plugin.c ..
  #endif
  #ifdef HAVE_MPRIS2
    if (pulseaudio_plugin->mpris)
-@@ -524,6 +542,55 @@
+@@ -524,6 +542,57 @@
  
  
  static void
@@ -92,6 +94,8 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/pulseaudio-plugin.c ..
 +  const gchar *keys[9];
 +  guint        count = 0;
 +
++  if (pulseaudio_plugin->portal == NULL)
++    return;
 +  if (pulseaudio_config_get_enable_keyboard_shortcuts (pulseaudio_plugin->config))
 +    {
 +      keys[count++] = PULSEAUDIO_PLUGIN_RAISE_VOLUME_KEY;
@@ -139,7 +143,7 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/pulseaudio-plugin.c ..
  pulseaudio_plugin_play_key_pressed (const char            *keystring,
                                      void                  *user_data)
  {
-@@ -627,6 +694,17 @@
+@@ -627,6 +696,17 @@
        pulseaudio_plugin_bind_keys_cb (pulseaudio_plugin, NULL);
        pulseaudio_plugin_bind_multimedia_keys_cb (pulseaudio_plugin, NULL);
      }
@@ -160,7 +164,7 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/pulseaudio-plugin.c ..
 diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.c ../xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.c
 --- xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.c	1970-01-01 01:00:00.000000000 +0100
 +++ xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.c	2026-11-06 13:44:47.125167100 +0100
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,341 @@
 +#include "xfce-shortcuts-portal.h"
 +
 +#include <gio/gio.h>
@@ -183,11 +187,19 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.
 +  guint                       token;
 +  guint                       activated_id;
 +  guint                       response_id;
++  guint                       watch_id;
 +};
 +
 +static void   on_connected        (GObject      *source,
 +                                   GAsyncResult *result,
 +                                   gpointer      data);
++static void   on_appeared         (GDBusConnection *connection,
++                                   const gchar     *name,
++                                   const gchar     *owner,
++                                   gpointer         data);
++static void   on_vanished         (GDBusConnection *connection,
++                                   const gchar     *name,
++                                   gpointer         data);
 +static void   on_registered       (GObject      *source,
 +                                   GAsyncResult *result,
 +                                   gpointer      data);
@@ -257,6 +269,7 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.
 +  g_cancellable_cancel (portal->cancellable);
 +  if (portal->connection != NULL)
 +    {
++      g_bus_unwatch_name (portal->watch_id);
 +      close_session (portal);
 +      if (portal->activated_id != 0)
 +        g_dbus_connection_signal_unsubscribe (portal->connection, portal->activated_id);
@@ -287,6 +300,21 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.
 +                                                             PORTAL_PATH, NULL,
 +                                                             G_DBUS_SIGNAL_FLAGS_NONE,
 +                                                             on_activated, portal, NULL);
++  portal->watch_id = g_bus_watch_name_on_connection (connection, PORTAL_BUS_NAME,
++                                                     G_BUS_NAME_WATCHER_FLAGS_AUTO_START,
++                                                     on_appeared, on_vanished, portal, NULL);
++}
++
++static void
++on_appeared (GDBusConnection *connection,
++             const gchar     *name,
++             const gchar     *owner,
++             gpointer         data)
++{
++  XfceShortcutsPortal *portal = data;
++
++  (void) name;
++  (void) owner;
 +  g_dbus_connection_call (connection, PORTAL_BUS_NAME, PORTAL_PATH,
 +                          "org.freedesktop.host.portal.Registry", "Register",
 +                          g_variant_new ("(s@a{sv})", portal->app_id,
@@ -296,17 +324,36 @@ diff -ruN -x b xfce4-pulseaudio-plugin-0.5.1/panel-plugin/xfce-shortcuts-portal.
 +}
 +
 +static void
++on_vanished (GDBusConnection *connection,
++             const gchar     *name,
++             gpointer         data)
++{
++  XfceShortcutsPortal *portal = data;
++
++  (void) connection;
++  (void) name;
++  portal->ready = FALSE;
++  stop_watching (portal);
++  g_clear_pointer (&portal->session, g_free);
++  g_cancellable_cancel (portal->cancellable);
++  g_object_unref (portal->cancellable);
++  portal->cancellable = g_cancellable_new ();
++}
++
++static void
 +on_registered (GObject      *source,
 +               GAsyncResult *result,
 +               gpointer      data)
 +{
 +  XfceShortcutsPortal *portal = data;
 +  GVariant            *reply;
++  g_autoptr(GError)    error = NULL;
 +
-+  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
 +  if (reply != NULL)
 +    g_variant_unref (reply);
-+  if (g_cancellable_is_cancelled (portal->cancellable))
++  else if (!g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD)
++           && !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE))
 +    return;
 +  portal->ready = TRUE;
 +  if (portal->keys != NULL && portal->keys[0] != NULL)
