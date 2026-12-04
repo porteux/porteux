@@ -67,6 +67,8 @@ Sources:
 [CachyOS-261123](https://browser.geekbench.com/v7/cpu/987712) 
 [PorteuX3.0](https://browser.geekbench.com/v7/cpu/987797)
 
+In a broader comparison of 31 tests from the [Phoronix Test Suite](https://www.phoronix-test-suite.com) (gaming, compression, video encoding, compiling, Python, databases, browsers and more), PorteuX is faster than CachyOS in 87% of the tests, scoring ~10% higher overall. Full results are on the [Benchmarks](https://github.com/porteux/porteux/wiki/Benchmarks) wiki page.
+
 All this performance benefit is achieved without providing ancient software. This means that the kernel, desktop environments and packages are usually as new as possible.
 
 ## Enable OpenCL support (required by applications like DaVinci Resolve)
