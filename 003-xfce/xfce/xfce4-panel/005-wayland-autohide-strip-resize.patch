@@ -1,0 +1,92 @@
+Resize the auto-hide strip when the screen size or scale changes while the panel is hidden (Wayland) or sliding out (Wayland and X11).
+
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -1668,6 +1668,8 @@
+ 
+ static void
+ panel_window_autohide_strip_show (PanelWindow *window,
++                                  gint width,
++                                  gint height,
+                                   gint *x,
+                                   gint *y,
+                                   gint *w,
+@@ -1683,7 +1685,7 @@
+     case SNAP_POSITION_EC:
+     case SNAP_POSITION_W:
+     case SNAP_POSITION_WC:
+-      *h = window->alloc.height;
++      *h = height;
+       break;
+ 
+     /* top or bottom of the screen */
+@@ -1691,15 +1693,15 @@
+     case SNAP_POSITION_SC:
+     case SNAP_POSITION_N:
+     case SNAP_POSITION_S:
+-      *w = window->alloc.width;
++      *w = width;
+       break;
+ 
+     /* corner or floating panel */
+     default:
+       if (IS_HORIZONTAL (window))
+-        *w = window->alloc.width;
++        *w = width;
+       else
+-        *h = window->alloc.height;
++        *h = height;
+       break;
+     }
+ 
+@@ -1742,14 +1744,14 @@
+           && gtk_widget_get_visible (window->autohide_window))
+         {
+           if (gtk_layer_is_supported ())
+-            panel_window_autohide_strip_show (window, &x, &y, &w, &h);
++            panel_window_autohide_strip_show (window, window->alloc.width, window->alloc.height, &x, &y, &w, &h);
+           return;
+         }
+ 
+       /* window is invisible */
+       window->alloc.x = window->alloc.y = OFFSCREEN;
+ 
+-      panel_window_autohide_strip_show (window, &x, &y, &w, &h);
++      panel_window_autohide_strip_show (window, window->alloc.width, window->alloc.height, &x, &y, &w, &h);
+ 
+       /* slide out the panel window with popdown_speed, but ignore panels that are floating, i.e. not
+          attached to a GdkScreen border (i.e. including panels which are on a monitor border, but
+@@ -2767,6 +2769,14 @@
+ 
+       gtk_widget_show (GTK_WIDGET (window));
+     }
++  else if (window->autohide_state == AUTOHIDE_HIDDEN || window->autohide_state == AUTOHIDE_POPUP)
++    {
++      GtkRequisition req;
++      gint x, y, w, h;
++
++      gtk_widget_get_preferred_size (GTK_WIDGET (window), NULL, &req);
++      panel_window_autohide_strip_show (window, req.width, req.height, &x, &y, &w, &h);
++    }
+ 
+   window->in_screen_layout_changed = FALSE;
+   window->show_id = 0;
+@@ -3515,7 +3525,7 @@
+ 
+       if (gtk_layer_is_supported () && window->autohide_state == AUTOHIDE_HIDDEN && !window->floating
+           && !gtk_widget_get_visible (window->autohide_window))
+-        panel_window_autohide_strip_show (window, &strip.x, &strip.y, &strip.width, &strip.height);
++        panel_window_autohide_strip_show (window, window->alloc.width, window->alloc.height, &strip.x, &strip.y, &strip.width, &strip.height);
+ 
+       if (window->popdown_speed == 0)
+         {
+@@ -3573,6 +3583,9 @@
+   window->popdown_progress--;
+   panel_window_move (window, GTK_WINDOW (window), x, y);
+ 
++  if (!ret && window->autohide_state == AUTOHIDE_HIDDEN)
++    panel_window_autohide_strip_show (window, window->alloc.width, window->alloc.height, &x, &y, &w, &h);
++
+   return ret;
+ }
+ 

@@ -1,5 +1,4 @@
 Wayland: copy screenshots to clipboard (wlr-data-control) and capture the active window (foreign-toplevel).
-Applies on top of 001.
 
 diff --git a/lib/meson.build b/lib/meson.build
 index dfa2df1..6874d92 100644
@@ -15,7 +14,7 @@ index dfa2df1..6874d92 100644
      'screenshooter-select-wayland.h',
    ]
 diff --git a/lib/screenshooter-capture-wayland.c b/lib/screenshooter-capture-wayland.c
-index c088a2b..821e445 100644
+index edd4076..1392222 100644
 --- a/lib/screenshooter-capture-wayland.c
 +++ b/lib/screenshooter-capture-wayland.c
 @@ -23,6 +23,8 @@
@@ -51,7 +50,7 @@ index c088a2b..821e445 100644
  typedef struct {
    ClientData *client_data;
    GdkMonitor *monitor;
-@@ -85,12 +101,34 @@ static void handle_image_copy_capture_frame_presentation_time (void *data, struc
+@@ -86,12 +102,34 @@ static void handle_image_copy_capture_frame_presentation_time (void *data, struc
  static void handle_image_copy_capture_frame_ready (void *data, struct ext_image_copy_capture_frame_v1 *frame);
  static void handle_image_copy_capture_frame_failed (void *data, struct ext_image_copy_capture_frame_v1 *frame, uint32_t reason);
  
@@ -86,7 +85,7 @@ index c088a2b..821e445 100644
  
  
  
-@@ -107,6 +145,22 @@ screenshooter_free_client_data (ClientData *client_data)
+@@ -108,6 +146,22 @@ screenshooter_free_client_data (ClientData *client_data)
      ext_output_image_capture_source_manager_v1_destroy (client_data->output_image_capture_source_manager);
    if (client_data->image_copy_capture_manager != NULL)
      ext_image_copy_capture_manager_v1_destroy(client_data->image_copy_capture_manager);
@@ -109,7 +108,7 @@ index c088a2b..821e445 100644
  
    wl_registry_destroy (client_data->registry);
    /* do not destroy client_data->display because it is owned by gdk */
-@@ -135,6 +189,232 @@ screenshooter_free_output_data (gpointer data)
+@@ -136,6 +190,232 @@ screenshooter_free_output_data (gpointer data)
  
  
  
@@ -342,7 +341,7 @@ index c088a2b..821e445 100644
  /* global registry functions */
  
  
-@@ -154,7 +434,18 @@ handle_global (void *data, struct wl_registry *wl_registry, uint32_t name, const
+@@ -155,7 +435,18 @@ handle_global (void *data, struct wl_registry *wl_registry, uint32_t name, const
      client_data->output_image_capture_source_manager = wl_registry_bind (wl_registry, name, &ext_output_image_capture_source_manager_v1_interface, 1);
    else if (g_strcmp0 (interface, ext_image_copy_capture_manager_v1_interface.name) == 0)
      client_data->image_copy_capture_manager = wl_registry_bind(wl_registry, name, &ext_image_copy_capture_manager_v1_interface, 1);
@@ -362,7 +361,7 @@ index c088a2b..821e445 100644
  }
  
  
-@@ -425,7 +716,10 @@ handle_image_copy_capture_session_done (void *data, struct ext_image_copy_captur
+@@ -433,7 +724,10 @@ handle_image_copy_capture_session_done (void *data, struct ext_image_copy_captur
  static void
  handle_image_copy_capture_session_stopped (void *data, struct ext_image_copy_capture_session_v1 *session)
  {
@@ -374,7 +373,7 @@ index c088a2b..821e445 100644
  }
  
  
-@@ -796,10 +1090,160 @@ static GdkPixbuf
+@@ -814,10 +1108,160 @@ static GdkPixbuf
  
  
  
@@ -535,7 +534,7 @@ index c088a2b..821e445 100644
  GdkPixbuf
  *screenshooter_capture_screenshot_wayland (gint     region,
                                             gint     delay,
-@@ -816,7 +1260,10 @@ GdkPixbuf
+@@ -834,7 +1278,10 @@ GdkPixbuf
    else if (region == ACTIVE_WINDOW)
      {
        TRACE ("Get the screenshot of the active window");
@@ -823,7 +822,7 @@ index 0000000..5af0562
 +
 +#endif
 diff --git a/lib/screenshooter-dialogs.c b/lib/screenshooter-dialogs.c
-index 487de28..dda1dfd 100644
+index a5cdc40..5769d75 100644
 --- a/lib/screenshooter-dialogs.c
 +++ b/lib/screenshooter-dialogs.c
 @@ -18,6 +18,7 @@
@@ -878,17 +877,21 @@ index 487de28..dda1dfd 100644
  
    /* Create the main box for the delay stuff */
    main_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-@@ -1204,7 +1204,7 @@ GtkWidget *screenshooter_actions_dialog_new (ScreenshotData *sd)
+@@ -1204,11 +1204,7 @@ GtkWidget *screenshooter_actions_dialog_new (ScreenshotData *sd)
    gtk_widget_set_tooltip_text (checkbox, _("Shows the saved file in the folder"));
    gtk_grid_attach (GTK_GRID (actions_grid), checkbox, 0, 1, 1, 1);
  
+-#if LIBXFCE4UI_CHECK_VERSION(4, 21, 10)
+-  if (xfce_clipboard_manager_supports_persistence ())
+-#else
 -  if (gdk_display_supports_clipboard_persistence (gdk_display_get_default ()))
+-#endif
 +  if (screenshooter_can_copy_to_clipboard ())
      {
        /* Copy to clipboard radio button */
        radio =
 diff --git a/lib/screenshooter-utils.c b/lib/screenshooter-utils.c
-index 37a21e3..27e2704 100644
+index ae597f3..a31d525 100644
 --- a/lib/screenshooter-utils.c
 +++ b/lib/screenshooter-utils.c
 @@ -18,18 +18,78 @@
@@ -967,14 +970,38 @@ index 37a21e3..27e2704 100644
 +
 +
 +
- /**
-  * @format - a date format string
-  *
-@@ -106,6 +166,17 @@ screenshooter_copy_to_clipboard (GdkPixbuf *screenshot)
+ static gboolean error_was_logged = FALSE;
+ static gboolean interactive = FALSE;
+ 
+@@ -111,39 +171,20 @@ screenshooter_copy_to_clipboard (GdkPixbuf *screenshot)
    clipboard =
      gtk_clipboard_get_for_display (gdk_display_get_default(), GDK_SELECTION_CLIPBOARD);
  
-+#ifdef ENABLE_WAYLAND
+-#if LIBXFCE4UI_CHECK_VERSION(4, 21, 10)
+-  {
+-    GtkWidget *window = NULL;
+-
+ #ifdef ENABLE_WAYLAND
+-    /* The compositor only accepts a selection from a focused surface */
+-    if (GDK_IS_WAYLAND_DISPLAY (gdk_display_get_default ()))
+-      {
+-        gint64 deadline;
+-
+-        window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+-        gtk_window_set_title (GTK_WINDOW (window), _("Screenshooter"));
+-        gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
+-        gtk_window_set_deletable (GTK_WINDOW (window), FALSE);
+-        gtk_window_set_resizable (GTK_WINDOW (window), FALSE);
+-        gtk_window_set_position (GTK_WINDOW (window), GTK_WIN_POS_CENTER);
+-        gtk_container_set_border_width (GTK_CONTAINER (window), 12);
+-        gtk_container_add (GTK_CONTAINER (window), gtk_label_new (_("Copying to clipboard...")));
+-        gtk_widget_show_all (window);
+-
+-        /* Try to grab focus in up to 1 second */
+-        deadline = g_get_monotonic_time () + G_USEC_PER_SEC;
+-        while (!gtk_window_has_toplevel_focus (GTK_WINDOW (window)) && g_get_monotonic_time () < deadline)
+-          g_main_context_iteration (NULL, FALSE);
+-      }
 +  if (GDK_IS_WAYLAND_DISPLAY (gdk_display_get_default ()))
 +    {
 +      if (screenshooter_wayland_clipboard_set (screenshot, G_CALLBACK (cb_clipboard_released), NULL))
@@ -983,12 +1010,21 @@ index 37a21e3..27e2704 100644
 +        screenshooter_hold_clipboard (clipboard, screenshot);
 +      return;
 +    }
-+#endif
-+
-   gtk_clipboard_set_image (clipboard, screenshot);
+ #endif
  
+-    gtk_clipboard_set_image (clipboard, screenshot);
+-    xfce_clipboard_manager_store ();
+-
+-    if (window != NULL)
+-      gtk_widget_destroy (window);
+-  }
++#if LIBXFCE4UI_CHECK_VERSION(4, 21, 10)
++  gtk_clipboard_set_image (clipboard, screenshot);
++  xfce_clipboard_manager_store ();
+ #else
+   gtk_clipboard_set_image (clipboard, screenshot);
    gtk_clipboard_store (clipboard);
-@@ -113,6 +184,32 @@ screenshooter_copy_to_clipboard (GdkPixbuf *screenshot)
+@@ -152,6 +193,36 @@ screenshooter_copy_to_clipboard (GdkPixbuf *screenshot)
  
  
  
@@ -999,7 +1035,11 @@ index 37a21e3..27e2704 100644
 +  if (GDK_IS_WAYLAND_DISPLAY (gdk_display_get_default ()))
 +    return TRUE;
 +#endif
++#if LIBXFCE4UI_CHECK_VERSION(4, 21, 10)
++  return xfce_clipboard_manager_supports_persistence ();
++#else
 +  return gdk_display_supports_clipboard_persistence (gdk_display_get_default ());
++#endif
 +}
 +
 +
@@ -1021,7 +1061,7 @@ index 37a21e3..27e2704 100644
  /* Read the options from file and sets the sd values.
  @file: the path to the rc file.
  @sd: the ScreenshotData to be set.
-@@ -201,12 +298,10 @@ screenshooter_read_rc_file (const gchar *file, ScreenshotData *sd)
+@@ -240,12 +311,10 @@ screenshooter_read_rc_file (const gchar *file, ScreenshotData *sd)
    sd->custom_action_command = last_custom_action_command;
  
    /* Under Wayland force FULLSCREEN region if a non supported region is loaded */
@@ -1036,7 +1076,7 @@ index 37a21e3..27e2704 100644
    /* Check if the screenshot directory read from the preferences is valid */
    if (G_UNLIKELY (!screenshooter_is_directory_writable (sd->screenshot_dir)))
 diff --git a/lib/screenshooter-utils.h b/lib/screenshooter-utils.h
-index 4d03c87..230a416 100644
+index 5441ced..556c02c 100644
 --- a/lib/screenshooter-utils.h
 +++ b/lib/screenshooter-utils.h
 @@ -25,6 +25,8 @@
@@ -1090,10 +1130,10 @@ index 41c6aa9..c4b43c2 100644
      'ext-image-capture-source-v1': wl_protocols_pkgdatadir / 'staging' / 'ext-image-capture-source' / 'ext-image-capture-source-v1.xml',
      'ext-image-copy-source-v1': wl_protocols_pkgdatadir / 'staging' / 'ext-image-copy-capture' / 'ext-image-copy-capture-v1.xml',
 diff --git a/src/main.c b/src/main.c
-index a0a1da5..616b9f1 100644
+index 65596b5..830ad36 100644
 --- a/src/main.c
 +++ b/src/main.c
-@@ -324,6 +324,8 @@ int main (int argc, char **argv)
+@@ -331,6 +331,8 @@ int main (int argc, char **argv)
    screenshooter_write_rc_file (rc_file, sd);
    g_free (rc_file);
  
