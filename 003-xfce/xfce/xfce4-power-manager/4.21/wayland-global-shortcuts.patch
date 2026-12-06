@@ -37,7 +37,7 @@ diff -ruN -x b xfce4-power-manager-4.21.1/src/org.xfce.power-manager.desktop ../
 diff -ruN -x b xfce4-power-manager-4.21.1/src/xfce-shortcuts-portal.c ../xfce4-power-manager-4.21.1/src/xfce-shortcuts-portal.c
 --- xfce4-power-manager-4.21.1/src/xfce-shortcuts-portal.c	1970-01-01 01:00:00.000000000 +0100
 +++ xfce4-power-manager-4.21.1/src/xfce-shortcuts-portal.c	2026-11-06 13:45:12.524168300 +0100
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,340 @@
 +#include "xfce-shortcuts-portal.h"
 +
 +#include <gio/gio.h>
@@ -225,8 +225,7 @@ diff -ruN -x b xfce4-power-manager-4.21.1/src/xfce-shortcuts-portal.c ../xfce4-p
 +  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
 +  if (reply != NULL)
 +    g_variant_unref (reply);
-+  else if (!g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD)
-+           && !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE))
++  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 +    return;
 +  portal->ready = TRUE;
 +  if (portal->keys != NULL && portal->keys[0] != NULL)

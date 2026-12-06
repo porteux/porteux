@@ -4,10 +4,10 @@ download it directly. If the server refuses (e.g. Cloudflare), save the image
 Firefox sent as PNG.
 
 diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
-index 04512d8..d92b2df 100644
+index c71bae5..d29a7ca 100644
 --- a/src/xfdesktop-file-icon-manager.c
 +++ b/src/xfdesktop-file-icon-manager.c
-@@ -349,6 +349,7 @@ static const GtkTargetEntry drop_targets[] = {
+@@ -352,6 +352,7 @@ static const GtkTargetEntry drop_targets[] = {
      { XDND_DIRECT_SAVE0_NAME, 0, TARGET_XDND_DIRECT_SAVE0 },
      { APPLICATION_OCTET_STREAM_NAME, 0, TARGET_APPLICATION_OCTET_STREAM },
      { NETSCAPE_URL_NAME, 0, TARGET_NETSCAPE_URL, },
@@ -15,7 +15,7 @@ index 04512d8..d92b2df 100644
  };
  
  static XfdesktopClipboardManager *clipboard_manager = NULL;
-@@ -3009,6 +3010,8 @@ update_xds_property(GdkDragContext *context, GdkAtom type, const gchar *value) {
+@@ -3014,6 +3015,8 @@ update_xds_property(GdkDragContext *context, GdkAtom type, const gchar *value) {
                          strlen(value));
  }
  
@@ -24,7 +24,7 @@ index 04512d8..d92b2df 100644
  static gboolean
  handle_files_drop_data(MonitorData *mdata,
                         GdkDragContext *context,
-@@ -3043,6 +3046,11 @@ handle_files_drop_data(MonitorData *mdata,
+@@ -3048,6 +3051,11 @@ handle_files_drop_data(MonitorData *mdata,
                                                         file_list,
                                                         mdata->fmanager->gscreen,
                                                         GTK_WINDOW(toplevel));
@@ -36,7 +36,7 @@ index 04512d8..d92b2df 100644
              } else if (icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
                  gint cur_row = -1, cur_col = -1;
                  if (mdata->fmanager->icon_on_drop_dest == mdata->fmanager->desktop_icon) {
-@@ -3400,9 +3408,46 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+@@ -3412,9 +3420,48 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
                  mdata->fmanager->dragged_files = get_dragged_files_for_icons(mdata, context, data);
                  mdata->fmanager->drag_data_received = TRUE;
              } else if (info == TARGET_TEXT_URI_LIST) {
@@ -72,12 +72,14 @@ index 04512d8..d92b2df 100644
                  g_free(uri_list);
 +
 +                if (!is_moz && target != png && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(moz)) != NULL) {
++                    mdata->fmanager->pending_data_requests++;
 +                    gtk_drag_get_data(icon_view, context, moz, time_);
 +                    return;
 +                }
 +
 +                if (is_http && mdata->fmanager->dragged_files != NULL && g_list_find(gdk_drag_context_list_targets(context), GDK_ATOM_TO_POINTER(png)) != NULL) {
 +                    gtk_target_list_add(targets, png, 0, TARGET_TEXT_URI_LIST);
++                    mdata->fmanager->pending_data_requests++;
 +                    gtk_drag_get_data(icon_view, context, png, time_);
 +                    return;
 +                }
@@ -85,7 +87,7 @@ index 04512d8..d92b2df 100644
                  mdata->fmanager->drag_data_received = TRUE;
              }
          }
-@@ -3460,6 +3505,78 @@ set_save_destination(MonitorData *mdata, const gchar *filename, gint x, gint y)
+@@ -3471,6 +3518,78 @@ set_save_destination(MonitorData *mdata, const gchar *filename, gint x, gint y)
      }
  }
  
@@ -164,3 +166,12 @@ index 04512d8..d92b2df 100644
  static gboolean
  handle_named_octet_stream_drop(MonitorData *mdata, GdkAtom target, gint x, gint y) {
      if (!icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
+@@ -3589,6 +3708,8 @@ xfdesktop_file_icon_manager_reset_drop_state(GtkWidget *icon_view, MonitorData *
+     mdata->fmanager->dragged_files = NULL;
+ 
+     g_clear_object(&mdata->fmanager->xdnd_direct_save_destination);
++    gtk_target_list_remove(xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view)),
++                           gdk_atom_intern_static_string("image/png"));
+ 
+     xfdesktop_icon_view_unset_highlight(XFDESKTOP_ICON_VIEW(icon_view));
+ }
