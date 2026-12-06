@@ -90,7 +90,7 @@ INSTALL_STATUS=$?
 
 # set configuration
 cp -r --parents /etc/rc.d/{rc.vboxadd,rc.vboxadd-service,rc.vboxadd-x11} "$MODULE_DIR/" &>/dev/null
-cp -r --parents /etc/rc.d/init.d/{vboxdrv,vboxballoonctrl-service,vboxautostart-service,vboxweb-service} "$MODULE_DIR/" &>/dev/null
+cp -r --parents /etc/rc.d/init.d/{vboxadd,vboxadd-service} "$MODULE_DIR/" &>/dev/null
 for a in $(seq 0 6); do
 	cp -r --parents /etc/rc.d/rc${a}.d/{K[0-9][0-9]vbox*,S[0-9][0-9]vbox*} "$MODULE_DIR/" &>/dev/null
 done
