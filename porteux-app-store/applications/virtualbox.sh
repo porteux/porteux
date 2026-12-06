@@ -77,6 +77,8 @@ if [ "$CLANG_VERSION" ]; then
 		clang --version > /dev/null || { echo "Error: llvm $CLANG_VERSION does not run on this system." >&2; exit 1; }
 	fi
 fi
+INSTALL_TIMESTAMP="$BUILD_DIR/install.timestamp"
+touch "$INSTALL_TIMESTAMP" || exit 1
 sh "$INSTALLER_PATH" --nox11 || exit 1
 
 # set configuration
@@ -91,8 +93,7 @@ cat > "$MODULE_DIR/etc/rc.d/init.d/rc.virtualbox" << EOF
 EOF
 chmod +x "$MODULE_DIR/etc/rc.d/init.d/rc.virtualbox"
 ln -sf /etc/rc.d/init.d/rc.virtualbox "$MODULE_DIR/etc/rc.d/rc4.d/S99virtualbox"
-find /etc /lib /usr /sbin | grep -E "vbox|virtualbox|VBox|VirtualBox" | xargs -i cp -r --parents {} "$MODULE_DIR/"
-cp -r --parents /opt/VirtualBox "$MODULE_DIR/"
+find /etc /lib /opt/VirtualBox /usr /sbin \( -path "*vbox*" -o -path "*virtualbox*" -o -path "*VBox*" -o -path "*VirtualBox*" \) ! -type d -cnewer "$INSTALL_TIMESTAMP" -exec cp -P --preserve=mode --parents -t "$MODULE_DIR/" {} + || exit 1
 mkdir -p "$MODULE_DIR/${USER_HOME_FOLDER}/.config/VirtualBox/"
 cat > "$MODULE_DIR/${USER_HOME_FOLDER}/.config/VirtualBox/VirtualBox.xml" << EOF
 <?xml version="1.0"?>
