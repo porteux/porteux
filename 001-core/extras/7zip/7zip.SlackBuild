@@ -35,10 +35,10 @@ cd $PRGNAM-$VERSION
 cp "$CWD/meson.build.template" meson.build
 meson rewrite kwargs set project / version ${VERSION}
 
-mkdir meson-build && cd meson-build
-CFLAGS="${GCC_CFLAGS/-fipa-reorder-for-locality/} -pthread" \
-CXXFLAGS="${GCC_CXXFLAGS/-fipa-reorder-for-locality/} -pthread" \
-meson setup \
+CFLAGS="${GCC_CFLAGS/-fipa-reorder-for-locality/} -pthread -fprofile-generate -fprofile-update=atomic" \
+CXXFLAGS="${GCC_CXXFLAGS/-fipa-reorder-for-locality/} -pthread -fprofile-generate -fprofile-update=atomic" \
+LDFLAGS="$LDFLAGS -fprofile-generate" \
+meson setup meson-build \
 	--prefix=/usr \
 	--libdir=/usr/lib${SYSTEM_BITS} \
 	--libexecdir=/usr/libexec \
@@ -50,7 +50,33 @@ meson setup \
 	--localstatedir=/var \
 	--buildtype=release
 
-DESTDIR=$PKG ninja -j${NUMBER_THREADS} install
+ninja -C meson-build -j${NUMBER_THREADS}
+
+mkdir -p $TMP/train
+cp meson-build/7zz $TMP/train/
+meson-build/7zz a -ttar $TMP/train/train.tar C CPP $TMP/train/7zz > /dev/null
+for type in 7z:-mx1 7z:-mx5 7z:-mx9 zip:-mx1 zip:-mx5 zip:-mx9; do
+	meson-build/7zz a -t${type%%:*} ${type#*:} $TMP/train/train.${type%%:*} C CPP $TMP/train/7zz > /dev/null
+	meson-build/7zz t $TMP/train/train.${type%%:*} > /dev/null
+	meson-build/7zz x -y -o$TMP/train/out $TMP/train/train.${type%%:*} > /dev/null
+	rm -rf $TMP/train/train.${type%%:*} $TMP/train/out
+done
+for type in xz:-mx5 gzip:-mx5 bzip2:-mx5; do
+	meson-build/7zz a -t${type%%:*} ${type#*:} $TMP/train/train.tar.${type%%:*} $TMP/train/train.tar > /dev/null
+	meson-build/7zz t $TMP/train/train.tar.${type%%:*} > /dev/null
+	meson-build/7zz x -y -o$TMP/train/out $TMP/train/train.tar.${type%%:*} > /dev/null
+	rm -rf $TMP/train/train.tar.${type%%:*} $TMP/train/out
+done
+meson-build/7zz x -y -o$TMP/train/out $TMP/train/train.tar > /dev/null
+rm -rf $TMP/train
+
+meson configure meson-build \
+	-Dc_args="${GCC_CFLAGS/-fipa-reorder-for-locality/} -pthread -fprofile-use -fprofile-partial-training -Wno-missing-profile" \
+	-Dcpp_args="${GCC_CXXFLAGS/-fipa-reorder-for-locality/} -pthread -fprofile-use -fprofile-partial-training -Wno-missing-profile" \
+	-Dc_link_args="$LDFLAGS" \
+	-Dcpp_link_args="$LDFLAGS"
+
+DESTDIR=$PKG ninja -C meson-build -j${NUMBER_THREADS} install
 
 find $PKG -type f -name "*.la" -delete
 rm -fr $PKG/usr/share/doc
