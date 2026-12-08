@@ -1,0 +1,581 @@
+Wayland support via xfconf keyboard-layout /Active/* (shared with xfwm-wayland):
+reads Layout, Variant, Group, CapsLock; writes Group, GroupPolicy, GroupDefaults
+so the compositor keeps per-window/per-app layouts. Names via libxkbregistry.
+
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build	2025-05-20 11:04:26.000000000 +0200
++++ b/meson.build	2026-12-08 16:53:10.791767123 +0100
+@@ -38,6 +38,7 @@
+ libxklavier = dependency('libxklavier', version: dependency_versions['libxklavier'])
+ librsvg = dependency('librsvg-2.0', version: dependency_versions['librsvg'])
+ libwnck = dependency('libwnck-3.0', version: dependency_versions['libwnck'])
++xkbregistry = dependency('xkbregistry')
+ libnotify = dependency('libnotify', version: dependency_versions['libnotify'], required: get_option('libnotify'))
+ 
+ feature_cflags = []
+diff -ruN a/panel-plugin/meson.build b/panel-plugin/meson.build
+--- a/panel-plugin/meson.build	2025-05-20 11:04:26.000000000 +0200
++++ b/panel-plugin/meson.build	2026-12-08 16:53:10.791816366 +0100
+@@ -44,6 +44,7 @@
+     libxklavier,
+     x11,
+     xfconf,
++    xkbregistry,
+   ],
+   install: true,
+   install_dir: get_option('prefix') / get_option('libdir') / plugin_install_subdir,
+diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
+--- a/panel-plugin/xkb-keyboard.c	2025-05-20 11:04:26.000000000 +0200
++++ b/panel-plugin/xkb-keyboard.c	2026-12-08 16:53:10.798273425 +0100
+@@ -34,6 +34,8 @@
+ #include <libxklavier/xklavier.h>
+ #include <libwnck/libwnck.h>
+ #include <librsvg/rsvg.h>
++#include <xfconf/xfconf.h>
++#include <xkbcommon/xkbregistry.h>
+ 
+ typedef struct
+ {
+@@ -62,6 +64,8 @@
+   XkbXfconf           *config;
+   WnckScreen          *wnck_screen;
+ 
++  XfconfChannel       *layout_channel;
++
+   guint                config_timeout_id;
+ 
+   XkbGroupData        *group_data;
+@@ -110,6 +114,16 @@
+ static void              xkb_keyboard_free                     (XkbKeyboard          *keyboard);
+ static void              xkb_keyboard_finalize                 (GObject              *object);
+ static gboolean          xkb_keyboard_update_from_xkl          (XkbKeyboard          *keyboard);
++static void              xkb_keyboard_update_from_xfconf       (XkbKeyboard          *keyboard);
++static void              xkb_keyboard_publish_group_settings   (XkbKeyboard          *keyboard);
++static void              xkb_keyboard_layout_changed           (XfconfChannel        *channel,
++                                                                const gchar          *property,
++                                                                const GValue         *value,
++                                                                XkbKeyboard          *keyboard);
++static void              xkb_keyboard_group_changed            (XfconfChannel        *channel,
++                                                                const gchar          *property,
++                                                                const GValue         *value,
++                                                                XkbKeyboard          *keyboard);
+ static void              xkb_keyboard_initialize_xkb_options   (XkbKeyboard          *keyboard,
+                                                                 const XklConfigRec   *config_rec);
+ 
+@@ -153,6 +167,8 @@
+   keyboard->config = NULL;
+   keyboard->wnck_screen = NULL;
+ 
++  keyboard->layout_channel = NULL;
++
+   keyboard->config_timeout_id = 0;
+ 
+   keyboard->group_data = NULL;
+@@ -189,6 +205,28 @@
+   g_object_ref (config);
+   keyboard->config = config;
+ 
++  if (!GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
++    {
++      keyboard->layout_channel = xfconf_channel_get (LAYOUT_CHANNEL);
++      xkb_keyboard_update_from_xfconf (keyboard);
++      xkb_keyboard_publish_group_settings (keyboard);
++      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_LAYOUT,
++                        G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
++      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_VARIANT,
++                        G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
++      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_GROUP,
++                        G_CALLBACK (xkb_keyboard_group_changed), keyboard);
++      g_signal_connect_swapped (G_OBJECT (config), "notify::" GROUP_POLICY,
++                                G_CALLBACK (xkb_keyboard_publish_group_settings), keyboard);
++      g_signal_connect_swapped (G_OBJECT (config), "notify::" LAYOUT1_DEFAULTS,
++                                G_CALLBACK (xkb_keyboard_publish_group_settings), keyboard);
++      g_signal_connect_swapped (G_OBJECT (config), "notify::" LAYOUT2_DEFAULTS,
++                                G_CALLBACK (xkb_keyboard_publish_group_settings), keyboard);
++      g_signal_connect_swapped (G_OBJECT (config), "notify::" LAYOUT3_DEFAULTS,
++                                G_CALLBACK (xkb_keyboard_publish_group_settings), keyboard);
++      return keyboard;
++    }
++
+   keyboard->wnck_screen = wnck_screen_get_default ();
+ 
+   keyboard->engine = xkl_engine_get_instance (gdk_x11_get_default_xdisplay ());
+@@ -229,7 +267,7 @@
+ {
+   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+ 
+-  return G_LIKELY (keyboard->engine != NULL);
++  return G_LIKELY (keyboard->engine != NULL || keyboard->layout_channel != NULL);
+ }
+ 
+ 
+@@ -298,6 +336,47 @@
+ 
+ 
+ static void
++xkb_keyboard_rxkb_names (struct rxkb_context *rxkb,
++                         XkbGroupData        *group_data)
++{
++  struct rxkb_layout *layout;
++  const gchar        *variant;
++  const gchar        *brief = NULL;
++  const gchar        *layout_description = NULL;
++  const gchar        *variant_description = NULL;
++
++  for (layout = rxkb != NULL ? rxkb_layout_first (rxkb) : NULL;
++       layout != NULL;
++       layout = rxkb_layout_next (layout))
++    {
++      if (g_strcmp0 (rxkb_layout_get_name (layout), group_data->country_name) != 0)
++        continue;
++
++      variant = rxkb_layout_get_variant (layout);
++      if (variant == NULL || *variant == '\0')
++        {
++          brief = rxkb_layout_get_brief (layout);
++          layout_description = rxkb_layout_get_description (layout);
++        }
++      else if (g_strcmp0 (variant, group_data->variant) == 0)
++        variant_description = rxkb_layout_get_description (layout);
++    }
++
++  if (variant_description != NULL && *variant_description != '\0')
++    group_data->pretty_layout_name = g_strdup (variant_description);
++  else if (layout_description != NULL && *layout_description != '\0')
++    group_data->pretty_layout_name = g_strdup (layout_description);
++  else
++    group_data->pretty_layout_name = xkb_util_get_layout_string (group_data->country_name,
++                                                                 group_data->variant);
++
++  group_data->language_name = g_strdup (brief != NULL && *brief != '\0'
++                                        ? brief : group_data->country_name);
++}
++
++
++
++static void
+ xkb_keyboard_initialize_xkb_options (XkbKeyboard        *keyboard,
+                                      const XklConfigRec *config_rec)
+ {
+@@ -306,8 +385,9 @@
+   gint                val, i;
+   gpointer            pval;
+   gchar              *imgfilename;
+-  XklConfigRegistry  *registry;
+-  XklConfigItem      *config_item;
++  XklConfigRegistry  *registry = NULL;
++  XklConfigItem      *config_item = NULL;
++  struct rxkb_context *rxkb = NULL;
+ 
+   xkb_keyboard_free (keyboard);
+ 
+@@ -325,9 +405,18 @@
+   country_indexes = g_hash_table_new (g_str_hash, g_str_equal);
+   language_indexes = g_hash_table_new (g_str_hash, g_str_equal);
+ 
+-  registry = xkl_config_registry_get_instance (keyboard->engine);
+-  xkl_config_registry_load (registry, FALSE);
+-  config_item = xkl_config_item_new ();
++  if (keyboard->layout_channel == NULL)
++    {
++      registry = xkl_config_registry_get_instance (keyboard->engine);
++      xkl_config_registry_load (registry, FALSE);
++      config_item = xkl_config_item_new ();
++    }
++  else
++    {
++      rxkb = rxkb_context_new (RXKB_CONTEXT_NO_FLAGS);
++      if (rxkb != NULL && !rxkb_context_parse_default_ruleset (rxkb))
++        rxkb = rxkb_context_unref (rxkb);
++    }
+ 
+   for (i = 0; i < keyboard->group_count; i++)
+     {
+@@ -339,16 +428,21 @@
+       group_data->variant = (config_rec->variants[i] == NULL)
+                             ? g_strdup ("") : g_strdup (config_rec->variants[i]);
+ 
+-      group_data->pretty_layout_name =
+-        xkb_keyboard_create_pretty_layout_name (registry,
+-                                                config_item,
+-                                                group_data->country_name,
+-                                                group_data->variant);
+-
+-      group_data->language_name =
+-        xkb_keyboard_obtain_language_name (registry,
+-                                           config_item,
+-                                           group_data->country_name);
++      if (keyboard->layout_channel == NULL)
++        {
++          group_data->pretty_layout_name =
++            xkb_keyboard_create_pretty_layout_name (registry,
++                                                    config_item,
++                                                    group_data->country_name,
++                                                    group_data->variant);
++
++          group_data->language_name =
++            xkb_keyboard_obtain_language_name (registry,
++                                               config_item,
++                                               group_data->country_name);
++        }
++      else
++        xkb_keyboard_rxkb_names (rxkb, group_data);
+ 
+       #define MODIFY_INDEXES(table, name, index) \
+         pval = g_hash_table_lookup (table, group_data->name); \
+@@ -374,8 +468,14 @@
+       g_free (imgfilename);
+     }
+ 
+-  g_object_unref (config_item);
+-  g_object_unref (registry);
++  if (keyboard->layout_channel == NULL)
++    {
++      g_object_unref (config_item);
++      g_object_unref (registry);
++    }
++  else if (rxkb != NULL)
++    rxkb_context_unref (rxkb);
++
+   g_hash_table_destroy (country_indexes);
+   g_hash_table_destroy (language_indexes);
+ }
+@@ -433,6 +533,13 @@
+ 
+   xkb_keyboard_free (keyboard);
+ 
++  if (keyboard->layout_channel != NULL)
++    {
++      g_signal_handlers_disconnect_by_data (keyboard->layout_channel, keyboard);
++      g_signal_handlers_disconnect_by_data (keyboard->config, keyboard);
++      xfconf_channel_set_int (keyboard->layout_channel, ACTIVE_GROUP_POLICY, GROUP_POLICY_GLOBAL);
++    }
++
+   if (keyboard->last_config_rec != NULL)
+     g_object_unref (keyboard->last_config_rec);
+ 
+@@ -461,6 +568,22 @@
+ {
+   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+ 
++  if (keyboard->layout_channel != NULL)
++    {
++      if (G_UNLIKELY (group < 0 || group >= keyboard->group_count))
++        return FALSE;
++
++      xfconf_channel_set_int (keyboard->layout_channel, ACTIVE_GROUP, group);
++
++      if (group != keyboard->current_group)
++        {
++          keyboard->current_group = group;
++          g_signal_emit (G_OBJECT (keyboard), xkb_keyboard_signals[STATE_CHANGED], 0, FALSE);
++        }
++
++      return TRUE;
++    }
++
+   if (G_UNLIKELY (keyboard->engine == NULL || group < 0 || group >= keyboard->group_count))
+     return FALSE;
+ 
+@@ -477,6 +600,10 @@
+ {
+   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+ 
++  if (keyboard->layout_channel != NULL)
++    return keyboard->group_count > 0
++           && xkb_keyboard_set_group (keyboard, (keyboard->current_group + 1) % keyboard->group_count);
++
+   if (G_UNLIKELY (keyboard->engine == NULL))
+     return FALSE;
+ 
+@@ -492,6 +619,11 @@
+ {
+   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+ 
++  if (keyboard->layout_channel != NULL)
++    return keyboard->group_count > 0
++           && xkb_keyboard_set_group (keyboard, (keyboard->current_group + keyboard->group_count - 1)
++                                                % keyboard->group_count);
++
+   if (G_UNLIKELY (keyboard->engine == NULL))
+     return FALSE;
+ 
+@@ -727,6 +859,9 @@
+ {
+   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), 0);
+ 
++  if (keyboard->layout_channel != NULL)
++    return 4;
++
+   if (G_UNLIKELY (keyboard->engine == NULL))
+     return 0;
+ 
+@@ -871,6 +1006,117 @@
+ }
+ 
+ 
++
++static gboolean
++xkb_keyboard_apply_active_group (XkbKeyboard *keyboard)
++{
++  gint group;
++
++  group = xfconf_channel_get_int (keyboard->layout_channel, ACTIVE_GROUP, 0);
++
++  if (group < 0 || group >= keyboard->group_count)
++    group = 0;
++
++  if (group == keyboard->current_group)
++    return FALSE;
++
++  keyboard->current_group = group;
++
++  return TRUE;
++}
++
++
++
++static void
++xkb_keyboard_update_from_xfconf (XkbKeyboard *keyboard)
++{
++  XklConfigRec *config_rec;
++  gchar        *layout, *variant;
++  gchar       **variants;
++  guint         i, variant_count;
++
++  layout = xfconf_channel_get_string (keyboard->layout_channel, ACTIVE_LAYOUT, "");
++  variant = xfconf_channel_get_string (keyboard->layout_channel, ACTIVE_VARIANT, "");
++
++  config_rec = xkl_config_rec_new ();
++  config_rec->layouts = g_strsplit (layout, ",", -1);
++  variants = g_strsplit (variant, ",", -1);
++  variant_count = g_strv_length (variants);
++  config_rec->variants = g_new0 (gchar *, g_strv_length (config_rec->layouts) + 1);
++  for (i = 0; config_rec->layouts[i] != NULL; i++)
++    config_rec->variants[i] = g_strdup (i < variant_count ? variants[i] : "");
++  g_strfreev (variants);
++
++  xkb_keyboard_initialize_xkb_options (keyboard, config_rec);
++
++  g_object_unref (config_rec);
++  g_free (layout);
++  g_free (variant);
++
++  keyboard->current_group = -1;
++  xkb_keyboard_apply_active_group (keyboard);
++}
++
++
++
++static gboolean
++xkb_keyboard_xfconf_changed_timeout (gpointer user_data)
++{
++  XkbKeyboard *keyboard = user_data;
++
++  keyboard->config_timeout_id = 0;
++
++  xkb_keyboard_update_from_xfconf (keyboard);
++
++  g_signal_emit (G_OBJECT (keyboard), xkb_keyboard_signals[STATE_CHANGED], 0, TRUE);
++
++  return G_SOURCE_REMOVE;
++}
++
++
++
++static void
++xkb_keyboard_layout_changed (XfconfChannel *channel,
++                             const gchar   *property,
++                             const GValue  *value,
++                             XkbKeyboard   *keyboard)
++{
++  if (keyboard->config_timeout_id != 0)
++    g_source_remove (keyboard->config_timeout_id);
++
++  keyboard->config_timeout_id = g_timeout_add (100, xkb_keyboard_xfconf_changed_timeout, keyboard);
++}
++
++
++
++static void
++xkb_keyboard_group_changed (XfconfChannel *channel,
++                            const gchar   *property,
++                            const GValue  *value,
++                            XkbKeyboard   *keyboard)
++{
++  if (keyboard->config_timeout_id == 0 && xkb_keyboard_apply_active_group (keyboard))
++    g_signal_emit (G_OBJECT (keyboard), xkb_keyboard_signals[STATE_CHANGED], 0, FALSE);
++}
++
++
++
++static void
++xkb_keyboard_publish_group_settings (XkbKeyboard *keyboard)
++{
++  const gchar *defaults[MAX_LAYOUT + 2] = { "", };
++  gint         i;
++
++  xfconf_channel_set_int (keyboard->layout_channel, ACTIVE_GROUP_POLICY,
++                          xkb_xfconf_get_group_policy (keyboard->config));
++
++  for (i = 1; i <= MAX_LAYOUT; i++)
++    defaults[i] = xkb_xfconf_get_layout_defaults (keyboard->config, i);
++
++  xfconf_channel_set_string_list (keyboard->layout_channel, ACTIVE_GROUP_DEFAULTS, defaults);
++}
++
++
+ 
+ static GdkFilterReturn
+ xkb_keyboard_handle_xevent (GdkXEvent *xev,
+diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
+--- a/panel-plugin/xkb-modifier.c	2025-05-20 11:04:26.000000000 +0200
++++ b/panel-plugin/xkb-modifier.c	2026-12-08 16:53:10.792009367 +0100
+@@ -25,10 +25,13 @@
+ #endif
+ 
+ #include "xkb-modifier.h"
++#include "xkb-properties.h"
+ 
+ #include <gdk/gdk.h>
++#include <gdk/gdkx.h>
+ #include <X11/XKBlib.h>
+ #include <X11/keysym.h>
++#include <xfconf/xfconf.h>
+ 
+ struct _XkbModifierClass
+ {
+@@ -41,6 +44,8 @@
+ 
+   gint                 xkb_event_type;
+   gboolean             caps_lock_enabled;
++
++  XfconfChannel       *layout_channel;
+ };
+ 
+ static GdkFilterReturn   xkb_modifier_handle_xevent            (GdkXEvent            *xev,
+@@ -49,6 +54,11 @@
+ 
+ static void              xkb_modifier_finalize                 (GObject              *object);
+ 
++static void              xkb_modifier_caps_lock_changed        (XfconfChannel        *channel,
++                                                                const gchar          *property,
++                                                                const GValue         *value,
++                                                                XkbModifier          *modifier);
++
+ enum
+ {
+   MODIFIER_CHANGED,
+@@ -85,6 +95,7 @@
+ {
+   modifier->xkb_event_type = 0;
+   modifier->caps_lock_enabled = FALSE;
++  modifier->layout_channel = NULL;
+ }
+ 
+ 
+@@ -101,6 +112,15 @@
+ 
+   modifier = g_object_new (TYPE_XKB_MODIFIER, NULL);
+ 
++  if (!GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
++    {
++      modifier->layout_channel = xfconf_channel_get (LAYOUT_CHANNEL);
++      modifier->caps_lock_enabled = xfconf_channel_get_bool (modifier->layout_channel, ACTIVE_CAPS_LOCK, FALSE);
++      g_signal_connect (modifier->layout_channel, "property-changed::" ACTIVE_CAPS_LOCK,
++                        G_CALLBACK (xkb_modifier_caps_lock_changed), modifier);
++      return modifier;
++    }
++
+   /* obtain xkb_event type and caps lock state */
+   display = XOpenDisplay (NULL);
+   if (display != NULL)
+@@ -147,10 +167,31 @@
+ 
+   gdk_window_remove_filter (NULL, xkb_modifier_handle_xevent, modifier);
+ 
++  if (modifier->layout_channel != NULL)
++    g_signal_handlers_disconnect_by_data (modifier->layout_channel, modifier);
++
+   G_OBJECT_CLASS (xkb_modifier_parent_class)->finalize (object);
+ }
+ 
+ 
++
++static void
++xkb_modifier_caps_lock_changed (XfconfChannel *channel,
++                                const gchar   *property,
++                                const GValue  *value,
++                                XkbModifier   *modifier)
++{
++  gboolean enabled = G_VALUE_HOLDS_BOOLEAN (value) && g_value_get_boolean (value);
++
++  if (enabled == modifier->caps_lock_enabled)
++    return;
++
++  modifier->caps_lock_enabled = enabled;
++
++  g_signal_emit (G_OBJECT (modifier), xkb_modifier_signals[MODIFIER_CHANGED], 0, FALSE);
++}
++
++
+ 
+ static GdkFilterReturn
+ xkb_modifier_handle_xevent (GdkXEvent *xev,
+diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
+--- a/panel-plugin/xkb-plugin.c	2025-05-20 11:04:26.000000000 +0200
++++ b/panel-plugin/xkb-plugin.c	2026-12-08 16:53:10.792053630 +0100
+@@ -188,26 +188,6 @@
+ 
+   xfce_textdomain (GETTEXT_PACKAGE, LOCALEDIR, "UTF-8");
+ 
+-  /* abort on non X11 environments */
+-#ifdef GDK_WINDOWING_X11
+-  gboolean x11_windowing = GDK_IS_X11_DISPLAY (gdk_display_get_default ());
+-#else
+-  gboolean x11_windowing = FALSE;
+-#endif
+-  if (!x11_windowing)
+-    {
+-      GtkWidget *dialog = xfce_message_dialog_new (NULL, xfce_panel_plugin_get_display_name (plugin), "dialog-error",
+-                                                   _("Unsupported windowing environment"), NULL,
+-                                                   _("_OK"), GTK_RESPONSE_OK, NULL);
+-      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->free_data = NULL;
+-      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->orientation_changed = NULL;
+-      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->size_changed = NULL;
+-      gtk_dialog_run (GTK_DIALOG (dialog));
+-      gtk_widget_destroy (dialog);
+-      xfce_panel_plugin_remove (plugin);
+-      return;
+-    }
+-
+   xkb_plugin = XKB_PLUGIN (plugin);
+ 
+   xkb_plugin->config = xkb_xfconf_new (xfce_panel_plugin_get_property_base (plugin));
+@@ -564,6 +544,8 @@
+    GdkDisplay    *display;
+   GtkAllocation  allocation;
+ 
++  gtk_widget_set_visible (GTK_WIDGET (plugin), xkb_keyboard_get_group_count (plugin->keyboard) > 0);
++
+   gtk_widget_get_allocation (plugin->button, &allocation);
+ 
+   /* Part of the image may remain visible after display type change */
+diff -ruN a/panel-plugin/xkb-properties.h b/panel-plugin/xkb-properties.h
+--- a/panel-plugin/xkb-properties.h	2025-05-20 11:04:26.000000000 +0200
++++ b/panel-plugin/xkb-properties.h	2026-12-08 16:53:10.792099446 +0100
+@@ -40,6 +40,14 @@
+ #define LAYOUT3_DEFAULTS            "layout3-defaults"
+ #define MAX_LAYOUT                  3
+ 
++#define LAYOUT_CHANNEL              "keyboard-layout"
++#define ACTIVE_LAYOUT               "/Active/Layout"
++#define ACTIVE_VARIANT              "/Active/Variant"
++#define ACTIVE_GROUP                "/Active/Group"
++#define ACTIVE_CAPS_LOCK            "/Active/CapsLock"
++#define ACTIVE_GROUP_POLICY         "/Active/GroupPolicy"
++#define ACTIVE_GROUP_DEFAULTS       "/Active/GroupDefaults"
++
+ 
+ typedef enum
+ {
