@@ -1,0 +1,14 @@
+Route the GlobalShortcuts, ScreenCast and RemoteDesktop portals to xfwm-wayland.
+
+--- a/xfce4-session/xfce-portals.conf
++++ b/xfce4-session/xfce-portals.conf
+@@ -3,6 +3,8 @@ default=gtk;
+ org.freedesktop.impl.portal.Wallpaper=xapp;gtk;
+ org.freedesktop.impl.portal.Screenshot=xapp;gtk;
+ org.freedesktop.impl.portal.Background=xapp;gtk;
+-org.freedesktop.impl.portal.ScreenCast=wlr;gtk;
++org.freedesktop.impl.portal.ScreenCast=xfwm-wayland;wlr;gtk;
++org.freedesktop.impl.portal.RemoteDesktop=xfwm-wayland;
+ org.freedesktop.impl.portal.Settings=xapp;gtk;
+ org.freedesktop.impl.portal.Secret=gnome-keyring;gtk;
++org.freedesktop.impl.portal.GlobalShortcuts=xfwm-wayland;
