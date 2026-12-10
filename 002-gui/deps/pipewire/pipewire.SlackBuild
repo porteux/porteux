@@ -42,6 +42,7 @@ meson setup \
 	-Dffmpeg=disabled \
 	-Dvulkan=disabled \
 	-Djack=disabled \
+	-Dx11=disabled \
 	-Dpipewire-jack=disabled \
 	-Dsession-managers=[]
 
