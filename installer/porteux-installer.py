@@ -181,8 +181,9 @@ adopt_user_display()
 
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 try:
     gi.require_version("GLibUnix", "2.0")
@@ -313,14 +314,17 @@ def run(cmd, log=None, input=None, env=None):
     return r
 
 
+def run_json(cmd, key):
+    out = run(cmd).stdout
+    return json.loads(out)[key] if out.strip() else []
+
+
 def lsblk(dev, columns, *options):
-    r = run(["lsblk", "-J", "-l", "-p", *options, "-o", columns, *([dev] if dev else [])])
-    return json.loads(r.stdout)["blockdevices"] if r.stdout.strip() else []
+    return run_json(["lsblk", "-J", "-l", "-p", *options, "-o", columns, *([dev] if dev else [])], "blockdevices")
 
 
 def mount_targets(dev, writable=False):
-    r = run(["findmnt", "-J", "-l", "-S", dev, "-o", "TARGET,OPTIONS"])
-    found = json.loads(r.stdout)["filesystems"] if r.stdout.strip() else []
+    found = run_json(["findmnt", "-J", "-l", "-S", dev, "-o", "TARGET,OPTIONS"], "filesystems")
     return [m["target"] for m in found if not writable or "rw" in m["options"].split(",")]
 
 
@@ -351,8 +355,7 @@ def swap_devices():
 
 
 def loop_devices():
-    r = run(["losetup", "-J", "-O", "NAME,BACK-FILE,BACK-MAJ:MIN"])
-    return json.loads(r.stdout)["loopdevices"] if r.stdout.strip() else []
+    return run_json(["losetup", "-J", "-O", "NAME,BACK-FILE,BACK-MAJ:MIN"], "loopdevices")
 
 
 def check_source(path):
@@ -541,22 +544,20 @@ def analyze_disk(path, source, layout, items):
         if mount_targets(node) and not mount_targets(node, writable=True):
             return None, tr("{dev} is mounted read-only", dev=node)
     boot_bytes, data_bytes = (n + 16 * MIB for n in copy_sizes(items))
-    same = data is first
-    free, found = inspect(first["node"], "vfat", OLD_BOOT_PATHS + PORTEUX_BOOT_MARKERS)
-    if free is None:
-        return None, tr("{dev} can't be mounted", dev=first["node"])
-    needed = boot_bytes + (data_bytes if same else 0)
-    if free < needed:
-        return None, tr("{dev} has {free} free, {needed} needed", dev=first["node"],
-                        free=GLib.format_size(free), needed=GLib.format_size(needed))
-    if not same:
-        free, data_found = inspect(data["node"], data_fs, OLD_DATA_PATHS)
+    if data is first:
+        checks = [(first["node"], "vfat", OLD_BOOT_PATHS + PORTEUX_BOOT_MARKERS, boot_bytes + data_bytes)]
+    else:
+        checks = [(first["node"], "vfat", OLD_BOOT_PATHS + PORTEUX_BOOT_MARKERS, boot_bytes),
+                  (data["node"], data_fs, OLD_DATA_PATHS, data_bytes)]
+    found = []
+    for node, fstype, names, needed in checks:
+        free, present = inspect(node, fstype, names)
         if free is None:
-            return None, tr("{dev} can't be mounted", dev=data["node"])
-        if free < data_bytes:
-            return None, tr("{dev} has {free} free, {needed} needed", dev=data["node"],
-                            free=GLib.format_size(free), needed=GLib.format_size(data_bytes))
-        found += data_found
+            return None, tr("{dev} can't be mounted", dev=node)
+        if free < needed:
+            return None, tr("{dev} has {free} free, {needed} needed", dev=node,
+                            free=GLib.format_size(free), needed=GLib.format_size(needed))
+        found += present
     foreign = any(n in found for n in ("boot", "EFI/BOOT")) and not any(n in found for n in PORTEUX_BOOT_MARKERS)
     old = any(n in found for n in OLD_BOOT_PATHS + OLD_DATA_PATHS)
     return {"boot": first["node"], "number": number, "data": data["node"], "data_fs": data_fs,
@@ -592,6 +593,15 @@ def plan_copy(source, layout):
                 if rel not in skipped:
                     items.append(("file", dest, rel, os.path.getsize(os.path.join(root, name))))
     return items
+
+
+def write_disk(disk, *chunks):
+    with open(disk, "r+b") as dev:
+        for offset, data in chunks:
+            dev.seek(offset)
+            dev.write(data)
+        dev.flush()
+        os.fsync(dev.fileno())
 
 
 class IsoMount:
@@ -677,7 +687,9 @@ def apply_user_theme():
     for key, name in PORTAL_THEME_SETTINGS.items():
         if key in interface:
             settings.set_property(name, interface[key])
-    if "text-scaling-factor" in interface:
+    display = Gdk.Display.get_default()
+    x11_dpi = display is not None and display.__gtype__.name == "GdkX11Display" and settings.props.gtk_xft_dpi > 0
+    if "text-scaling-factor" in interface and not x11_dpi:
         settings.set_property("gtk-xft-dpi", int(interface["text-scaling-factor"] * 96 * 1024))
 
 
@@ -792,9 +804,14 @@ class Installer(Gtk.Window):
 
     def request_quit(self):
         self.quit_requested = True
-        if not self.busy and not self.analyzing:
-            self.destroy()
+        self.quit_if_requested()
         return GLib.SOURCE_CONTINUE
+
+    def quit_if_requested(self):
+        if self.quit_requested and not self.busy and not self.analyzing:
+            self.destroy()
+            return True
+        return False
 
     def load_initial_source(self, initial_source):
         if initial_source and initial_source.lower().endswith(".iso"):
@@ -866,8 +883,7 @@ class Installer(Gtk.Window):
 
     def chosen(self, path):
         self.busy = False
-        if self.quit_requested and not self.analyzing:
-            self.destroy()
+        if self.quit_if_requested():
             return
         if path:
             self.use_iso(path)
@@ -907,8 +923,7 @@ class Installer(Gtk.Window):
         if serial != self.analysis_serial:
             return
         self.analyzing = False
-        if self.quit_requested and not self.busy:
-            self.destroy()
+        if self.quit_if_requested():
             return
         self.analysis = analysis
         if analysis:
@@ -1210,11 +1225,7 @@ class Installer(Gtk.Window):
 
     def write_mbr(self, disk, mbr_path):
         with open(mbr_path, "rb") as f:
-            code = f.read(440)
-        with open(disk, "r+b") as dev:
-            dev.write(code)
-            dev.flush()
-            os.fsync(dev.fileno())
+            write_disk(disk, (0, f.read(440)))
 
     def write_grub(self, disk):
         with open(os.path.join(self.source, "boot/grub/boot.img"), "rb") as f:
@@ -1223,17 +1234,12 @@ class Installer(Gtk.Window):
             core = f.read()
         if len(core) > (BOOT_START_SECTOR - 1) * 512:
             raise InstallError(tr("core.img is too big to fit before the first partition."))
-        with open(disk, "r+b") as dev:
-            mbr = bytearray(dev.read(512))
-            mbr[0:3] = boot[0:3]
-            mbr[90:440] = boot[90:440]
-            mbr[102:104] = b"\x90\x90"
-            dev.seek(512)
-            dev.write(core)
-            dev.seek(0)
-            dev.write(bytes(mbr[:440]))
-            dev.flush()
-            os.fsync(dev.fileno())
+        with open(disk, "rb") as dev:
+            mbr = bytearray(dev.read(440))
+        mbr[0:3] = boot[0:3]
+        mbr[90:440] = boot[90:440]
+        mbr[102:104] = b"\x90\x90"
+        write_disk(disk, (512, core), (0, bytes(mbr)))
 
     def format_disk(self, path, fs):
         self.status(0.01, tr("Unmounting the drive"))
