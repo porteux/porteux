@@ -18,6 +18,8 @@ import time
 
 FROZEN = getattr(sys, "frozen", False)
 APP_COMMAND = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
+MS_MOVE = 8192
+CLONE_NEWNS = 0x20000
 SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
                      "LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES")
 
@@ -32,7 +34,98 @@ def elevate():
     os.execvp("pkexec", ["pkexec", "env", *env, *APP_COMMAND, *args])
 
 
+def unescape(path):
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), path)
+
+
+def read_mounts(pid):
+    mounts = {}
+    with open(f"/proc/{pid}/mountinfo", errors="surrogateescape") as f:
+        for x in (line.split() for line in f):
+            end = x.index("-", 6)
+            mounts[x[0]] = (x[1], unescape(x[4]), x[2], unescape(x[end + 2]),
+                            any(o.startswith("shared:") for o in x[6:end]))
+    return mounts
+
+
+def unmount_in(pid, ids):
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def call(name, *args):
+        if getattr(libc, name)(*[os.fsencode(a) if isinstance(a, str) else a for a in args]):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), args[0])
+
+    def move(source, target):
+        call("mount", source, target, None, MS_MOVE, None)
+
+    mounts = read_mounts(pid)
+    root = os.open(f"/proc/{pid}/root", os.O_RDONLY)
+    with open(f"/proc/{pid}/ns/mnt") as ns:
+        call("setns", ns.fileno(), CLONE_NEWNS)
+    os.fchdir(root)
+    os.chroot(".")
+
+    def chain(i):
+        found = []
+        while i in mounts and i not in found:
+            found.append(i)
+            i = mounts[i][0]
+        return found
+
+    def inside(path, base):
+        return path == base or path.startswith(base.rstrip("/") + "/")
+
+    def layers(i):
+        count, top = 1, i
+        while top := next((m for m, (parent, point, *_) in mounts.items()
+                           if parent == top and point == mounts[i][1]), None):
+            count += 1
+        return count
+
+    def holder(path):
+        found = [m for m, (_, point, *_) in mounts.items() if inside(path, point)]
+        deepest = max(len(mounts[m][1]) for m in found)
+        found = [m for m in found if len(mounts[m][1]) == deepest]
+        return next(m for m in found if not any(mounts[n][0] == m for n in found))
+
+    def usable(path, covers):
+        return (os.path.isdir(path) and os.access(path, os.W_OK) and not mounts[holder(path)][4]
+                and not any(inside(path, mounts[m][1]) for m in covers))
+
+    for below in sorted((chain(i) for i in ids if i in mounts), key=len, reverse=True):
+        target = mounts[below[0]][1]
+        covers = sorted((m for m, (parent, point, *_) in mounts.items()
+                         if m not in below and parent in below and inside(target, point)),
+                        key=lambda m: len(mounts[m][1]))
+        spare = next((d for d in ("/tmp", "/run", "/dev", "/") if usable(d, covers)), None)
+        if covers and not spare:
+            raise OSError(f"no private writable folder to move the mounts over {target} aside")
+        moved = []
+        try:
+            for cover in covers:
+                for _ in range(layers(cover)):
+                    moved.append((mounts[cover][1], tempfile.mkdtemp(prefix="porteux-move-", dir=spare)))
+                    move(*moved[-1])
+            call("umount2", target, 0)
+            del mounts[below[0]]
+        finally:
+            for point, spot in reversed(moved):
+                try:
+                    move(spot, point)
+                    os.rmdir(spot)
+                except OSError as e:
+                    print(f"couldn't put {point} back: {e}", file=sys.stderr)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--unmount-in"]:
+        try:
+            unmount_in(sys.argv[2], sys.argv[3:])
+        except Exception as e:
+            sys.exit(str(e))
+        sys.exit(0)
     elevate()
 
 
@@ -209,10 +302,11 @@ def external_env():
     return env
 
 
-def run(cmd, log=None, input=None):
+def run(cmd, log=None, input=None, env=None):
     if log:
         log("$ " + shlex.join(cmd))
-    r = subprocess.run(cmd, input=input, capture_output=True, text=True, env=external_env())
+    r = subprocess.run(cmd, input=input, capture_output=True, text=True,
+                       env=external_env() if env is None else env)
     output = (r.stdout + r.stderr).strip()
     if log and output:
         log(output)
@@ -228,6 +322,27 @@ def mount_targets(dev, writable=False):
     r = run(["findmnt", "-J", "-l", "-S", dev, "-o", "TARGET,OPTIONS"])
     found = json.loads(r.stdout)["filesystems"] if r.stdout.strip() else []
     return [m["target"] for m in found if not writable or "rw" in m["options"].split(",")]
+
+
+def foreign_mounts(devices):
+    own = os.readlink("/proc/self/ns/mnt")
+    numbers = {d["maj:min"] for d in devices}
+    names = {d["name"] for d in devices}
+    seen, found = set(), []
+    for info in glob.glob("/proc/[0-9]*/mountinfo"):
+        pid = info.split("/")[2]
+        with contextlib.suppress(OSError, ValueError):
+            ns = os.readlink(f"/proc/{pid}/ns/mnt")
+            root = os.stat(f"/proc/{pid}/root")
+            if ns == own or (ns, root.st_dev, root.st_ino) in seen:
+                continue
+            seen.add((ns, root.st_dev, root.st_ino))
+            targets = {i: point for i, (_, point, number, source, _) in read_mounts(pid).items()
+                       if number in numbers or source in names}
+            if targets:
+                with open(f"/proc/{pid}/comm") as f:
+                    found.append((pid, f.read().strip(), targets))
+    return found
 
 
 def swap_devices():
@@ -829,14 +944,21 @@ class Installer(Gtk.Window):
                  and not self.missing_tools and (self.selected_fs() if erase else self.analysis))
         self.install_button.set_sensitive(bool(ready))
 
-    def message(self, kind, title, text):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind,
-                                   buttons=Gtk.ButtonsType.CLOSE, text=text, title=title)
+    def dialog(self, kind, title, text, buttons=Gtk.ButtonsType.NONE):
+        return Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind, buttons=buttons,
+                                 text=title, secondary_text=text, title=self.get_title())
+
+    def message(self, kind, title, text, icons=()):
+        dialog = self.dialog(kind, title, text, Gtk.ButtonsType.CLOSE)
+        icon = next((i for i in icons if Gtk.IconTheme.get_default().has_icon(i)), None)
+        if icon:
+            dialog.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG))
+            dialog.get_image().show()
         dialog.run()
         dialog.destroy()
 
     def confirm(self, title, text, button, style=None, kind=Gtk.MessageType.WARNING, cancel=None):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind, text=text, title=title)
+        dialog = self.dialog(kind, title, text)
         dialog.add_button(cancel or tr("Cancel"), Gtk.ResponseType.CANCEL)
         ok = dialog.add_button(button, Gtk.ResponseType.OK)
         if style:
@@ -880,7 +1002,7 @@ class Installer(Gtk.Window):
             self.start(disk, self.selected_fs())
 
     def confirm_typed(self, disk, contents):
-        dialog = Gtk.Dialog(title=tr("Erase drive"), transient_for=self, modal=True)
+        dialog = Gtk.Dialog(title=self.get_title(), transient_for=self, modal=True)
         dialog.add_button(tr("Cancel"), Gtk.ResponseType.CANCEL)
         ok = dialog.add_button(tr("Erase and install"), Gtk.ResponseType.OK)
         ok.get_style_context().add_class("destructive-action")
@@ -888,6 +1010,7 @@ class Installer(Gtk.Window):
         box = dialog.get_content_area()
         box.set_spacing(10)
         box.set_border_width(16)
+        box.pack_start(self.heading(tr("Erase drive")), False, False, 0)
         warning = GLib.markup_escape_text(tr("All data on {drive} will be erased.", drive=disk["label"]))
         undone = GLib.markup_escape_text(tr("This can't be undone."))
         box.pack_start(self.text(f"<b>{warning}</b> {undone}"), False, False, 0)
@@ -942,8 +1065,8 @@ class Installer(Gtk.Window):
         GLib.idle_add(apply)
         self.log(f"== {text}")
 
-    def run(self, cmd, input=None, check=True):
-        r = run(cmd, self.log, input)
+    def run(self, cmd, input=None, check=True, env=None):
+        r = run(cmd, self.log, input, env)
         if check and r.returncode:
             raise InstallError(tr("'{cmd}' failed with exit code {code}.", cmd=cmd[0], code=r.returncode))
         return r
@@ -954,13 +1077,21 @@ class Installer(Gtk.Window):
 
     def unmount_disk(self, disk):
         swaps = swap_devices()
-        for d in lsblk(disk, "NAME"):
+        devices = lsblk(disk, "NAME,MAJ:MIN")
+        for d in devices:
             if d["name"] in swaps:
                 self.run(["swapoff", d["name"]])
             for target in sorted(mount_targets(d["name"]), key=len, reverse=True):
                 if self.run(["umount", target], check=False).returncode:
                     raise InstallError(tr("Couldn't unmount {target}. Close any program using it and try again.",
                                           target=target))
+        for pid, program, targets in foreign_mounts(devices):
+            self.log(f"Unmounting {' '.join(targets.values())} in PID {pid} ({program})")
+            if self.run([*APP_COMMAND, "--unmount-in", pid, *targets], check=False, env={}).returncode:
+                raise InstallError(tr("Couldn't unmount {target} used by {program} (PID {pid}). "
+                                      "Close it and try again.", target=", ".join(targets.values()),
+                                      program=program, pid=pid))
+        self.settle()
 
     def wait_partitions(self, disk):
         self.settle()
@@ -1174,9 +1305,9 @@ class Installer(Gtk.Window):
                 if error:
                     self.log(f"ERROR: {error}")
             finally:
-                GLib.idle_add(self.finished, error, disk)
+                GLib.idle_add(self.finished, error)
 
-    def finished(self, error, disk):
+    def finished(self, error):
         self.busy = False
         self.log_file.close()
         if self.quit_requested:
@@ -1192,8 +1323,9 @@ class Installer(Gtk.Window):
                 open_as_user(self.log_path)
         else:
             os.remove(self.log_path)
-            self.message(Gtk.MessageType.INFO, tr("PorteuX was installed"),
-                         tr("You can unplug {drive} now. Set your computer to boot from this drive.", drive=disk["path"]))
+            self.message(Gtk.MessageType.OTHER, tr("Installation succeeded."),
+                         tr("Set your computer to boot from this drive."),
+                         ("emblem-ok-symbolic", "object-select-symbolic", "dialog-information"))
         self.refresh_disks(keep_selection=False)
 
 
@@ -1605,6 +1737,15 @@ TRANSLATIONS = {
         "Не удалось отмонтировать {target}. Закройте программы, которые его используют, и попробуйте снова.",
         "无法卸载 {target}。请关闭正在使用它的程序后重试。",
         "{target} をアンマウントできませんでした。使用中のプログラムを閉じてやり直してください。"),
+    "Couldn't unmount {target} used by {program} (PID {pid}). Close it and try again.": (
+        "Não foi possível desmontar {target}, usado por {program} (PID {pid}). Feche-o e tente de novo.",
+        "No se pudo desmontar {target}, usado por {program} (PID {pid}). Ciérrelo e inténtelo de nuevo.",
+        "{target} konnte nicht ausgehängt werden, {program} (PID {pid}) nutzt es. Schließen und erneut versuchen.",
+        "Impossible de démonter {target}, utilisé par {program} (PID {pid}). Fermez-le et réessayez.",
+        "Impossibile smontare {target}, usato da {program} (PID {pid}). Chiudilo e riprova.",
+        "Не удалось отмонтировать {target}: его использует {program} (PID {pid}). Закройте его и попробуйте снова.",
+        "无法卸载 {target}，{program}（PID {pid}）正在使用它。请关闭后重试。",
+        "{target} は {program} (PID {pid}) が使用中のためアンマウントできませんでした。閉じてやり直してください。"),
     "The new partitions didn't show up. Unplug and plug the drive, then try again.": (
         "As novas partições não apareceram. Desconecte e reconecte a unidade e tente de novo.",
         "Las particiones nuevas no aparecieron. Desconecte y vuelva a conectar la unidad e inténtelo de nuevo.",
@@ -1662,18 +1803,18 @@ TRANSLATIONS = {
         "Abrir registro", "Abrir registro", "Protokoll öffnen", "Ouvrir le journal", "Apri registro",
         "Открыть журнал", "打开日志", "ログを開く"),
     "Close": ("Fechar", "Cerrar", "Schließen", "Fermer", "Chiudi", "Закрыть", "关闭", "閉じる"),
-    "PorteuX was installed": (
-        "O PorteuX foi instalado", "PorteuX se instaló", "PorteuX wurde installiert", "PorteuX a été installé",
-        "PorteuX è stato installato", "PorteuX установлен", "PorteuX 已安装", "PorteuX をインストールしました"),
-    "You can unplug {drive} now. Set your computer to boot from this drive.": (
-        "Você já pode desconectar {drive}. Configure o computador para iniciar por esta unidade.",
-        "Ya puede desconectar {drive}. Configure el equipo para arrancar desde esta unidad.",
-        "{drive} kann jetzt abgezogen werden. Stellen Sie den Computer so ein, dass er von diesem Laufwerk startet.",
-        "Vous pouvez débrancher {drive}. Réglez l'ordinateur pour qu'il démarre sur ce disque.",
-        "Ora puoi scollegare {drive}. Imposta il computer per avviarsi da questa unità.",
-        "Теперь можно отключить {drive}. Настройте компьютер на загрузку с этого накопителя.",
-        "现在可以拔下 {drive}。请将电脑设置为从此磁盘启动。",
-        "{drive} を取り外せます。このドライブから起動するようにパソコンを設定してください。"),
+    "Installation succeeded.": (
+        "Instalação concluída.", "Instalación completada.", "Installation erfolgreich.", "Installation réussie.",
+        "Installazione completata.", "Установка завершена.", "安装成功。", "インストールが完了しました。"),
+    "Set your computer to boot from this drive.": (
+        "Configure o computador para iniciar por esta unidade.",
+        "Configure el equipo para arrancar desde esta unidad.",
+        "Stellen Sie den Computer so ein, dass er von diesem Laufwerk startet.",
+        "Réglez l'ordinateur pour qu'il démarre sur ce disque.",
+        "Imposta il computer per avviarsi da questa unità.",
+        "Настройте компьютер на загрузку с этого накопителя.",
+        "请将电脑设置为从此磁盘启动。",
+        "このドライブから起動するようにパソコンを設定してください。"),
 }
 
 
@@ -1691,7 +1832,7 @@ def main():
         sys.exit(0 if path else 1)
     if os.geteuid() != 0:
         dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
-                                   text=tr("The installer must run as root."))
+                                   text=tr("The installer must run as root."), title=tr("PorteuX Installer"))
         dialog.format_secondary_text(tr("Run it with sudo or as root."))
         dialog.run()
         sys.exit(1)
