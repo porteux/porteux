@@ -1,4 +1,5 @@
 Show 'Enable Notifications' and 'About' in the indicator menu too (used on Wayland)
+Tray tooltip on Wayland shows the same status text as X11
 
 diff --git a/src/applet.c b/src/applet.c
 --- a/src/applet.c
@@ -30,3 +31,24 @@ diff --git a/src/applet.c b/src/applet.c
  		/* About item */
  		GtkWidget *menu_item;
  
+@@ -2773,6 +2773,11 @@
+ 			gtk_status_icon_set_title (applet->status_icon, applet->tip);
+ 	}
+ 
++#ifdef WITH_APPINDICATOR
++	if (INDICATOR_ENABLED (applet))
++		app_indicator_set_icon_full (applet->app_indicator, app_indicator_get_icon (applet->app_indicator), applet->tip);
++#endif
++
+ 	return FALSE;
+ }
+ 
+@@ -3235,7 +3240,7 @@
+ 		                                           APP_INDICATOR_CATEGORY_SYSTEM_SERVICES);
+ 		if (!applet->app_indicator)
+ 			return FALSE;
+-		app_indicator_set_title(applet->app_indicator, _("Network"));
++		app_indicator_set_title(applet->app_indicator, "");
+ 		applet_schedule_update_menu (applet);
+ 	}
+ #endif  /* WITH_APPINDICATOR */
