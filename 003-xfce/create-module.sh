@@ -29,7 +29,7 @@ bash $SCRIPT_PATH/download-packages.sh || exit 1
 
 ### packages outside slackware repository
 
-export SESSION_TEMPLATE=xfce
+export SESSION_TEMPLATE=xfwm-wayland
 export ICON_THEME=elementary-xfce
 
 # required by lightdm
@@ -117,6 +117,7 @@ for package in \
 	xfce4-settings \
 	xfdesktop \
 	xfwm4-gl \
+	xfwm-wayland \
 	xfce4-taskmanager \
 	xfce4-terminal \
 	xfce4-screenshooter \
@@ -200,6 +201,8 @@ prepare_files_for_cache_de
 ### generate cache files
 
 generate_caches_de
+
+setcap cap_sys_nice=+ep $MODULE_PATH/packages/usr/libexec/xfwm-wayland-realtime || exit 1
 
 ### finalize
 

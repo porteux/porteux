@@ -1,0 +1,12 @@
+            |-----handy-ruler------------------------------------------------------|
+xfwm-wayland: xfwm-wayland (Wayland compositor for Xfce)
+xfwm-wayland:
+xfwm-wayland: This package contains xfwm-wayland, a Wayland compositor for Xfce
+xfwm-wayland: built on wlroots that behaves like xfwm4: same themes, settings,
+xfwm-wayland: shortcuts and window management.
+xfwm-wayland:
+xfwm-wayland: https://github.com/fulalas/xfwm-wayland
+xfwm-wayland:
+xfwm-wayland:
+xfwm-wayland:
+xfwm-wayland:
