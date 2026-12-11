@@ -1,0 +1,21 @@
+Fix the panel crash on "Add workspace" on Wayland: give the new workspace a
+default name when none is passed, and send a commit so the compositor acts on it.
+
+--- a/libxfce4windowing/xfw-workspace-group-wayland.c
++++ b/libxfce4windowing/xfw-workspace-group-wayland.c
+@@ -266,7 +266,15 @@
+ xfw_workspace_group_wayland_create_workspace(XfwWorkspaceGroup *group, const gchar *name, GError **error) {
+     XfwWorkspaceGroupWayland *wgroup = XFW_WORKSPACE_GROUP_WAYLAND(group);
+     if ((wgroup->priv->capabilities & XFW_WORKSPACE_GROUP_CAPABILITIES_CREATE_WORKSPACE) != 0) {
++        gchar *generated_name = NULL;
++        struct ext_workspace_manager_v1 *manager_handle;
++        if (name == NULL) {
++            name = generated_name = g_strdup_printf(_("Workspace %d"), g_list_length(xfw_workspace_manager_list_workspaces(wgroup->priv->workspace_manager)) + 1);
++        }
+         ext_workspace_group_handle_v1_create_workspace(wgroup->priv->handle, name);
++        g_object_get(wgroup->priv->workspace_manager, "wl-manager", &manager_handle, NULL);
++        ext_workspace_manager_v1_commit(manager_handle);
++        g_free(generated_name);
+         return TRUE;
+     } else {
+         if (error) {

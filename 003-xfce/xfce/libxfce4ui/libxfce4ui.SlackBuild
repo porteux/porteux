@@ -21,15 +21,9 @@ wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 tar xf $TARBALL
 cd $PRGNAM-$VERSION
 
-for i in $CWD/*.patch; do
+for i in $CWD/*.patch $CWD/${VERSION%.*}/*.patch; do
 	patch -p1 < "$i"
 done
-
-if [ -f libxfce4ui/xfce-icon-view.c ]; then
-	for i in $CWD/4.21/*.patch; do
-		patch -p1 < "$i"
-	done
-fi
 
 if [ -f meson.build ]; then
 	mkdir meson-build && cd meson-build

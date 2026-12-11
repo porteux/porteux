@@ -21,7 +21,7 @@ wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 tar xf $TARBALL
 cd $PRGNAM-$VERSION
 
-for i in $CWD/${VERSION%.*}/*.patch; do
+for i in $CWD/*.patch $CWD/${VERSION%.*}/*.patch; do
 	patch -p1 < "$i"
 done
 

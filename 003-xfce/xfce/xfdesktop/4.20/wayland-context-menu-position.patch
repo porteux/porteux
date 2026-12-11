@@ -1,0 +1,168 @@
+Backport of upstream 8958fdbd: with desktop icons on Wayland, open the right-click
+menu on the icon surface so it shows where the click was, also next to a panel.
+
+diff --git a/src/xfdesktop-application.c b/src/xfdesktop-application.c
+--- a/src/xfdesktop-application.c
++++ b/src/xfdesktop-application.c
+@@ -1318,6 +1318,7 @@ do_menu_popup(XfdesktopApplication *app,
+ {
+     GdkScreen *screen;
+     GtkMenu *menu = NULL;
++    GtkWidget *menu_parent = NULL;
+ 
+     DBG("entering");
+ 
+@@ -1334,7 +1335,7 @@ do_menu_popup(XfdesktopApplication *app,
+ 
+ #ifdef ENABLE_DESKTOP_ICONS
+     if (populate_from_icon_view && app->icon_view_manager != NULL) {
+-        menu = xfdesktop_icon_view_manager_get_context_menu(app->icon_view_manager, desktop, x, y);
++        menu = xfdesktop_icon_view_manager_get_context_menu(app->icon_view_manager, desktop, x, y, &menu_parent);
+     }
+ #endif
+ 
+@@ -1342,7 +1343,7 @@ do_menu_popup(XfdesktopApplication *app,
+ 
+     if (menu != NULL) {
+         gtk_menu_set_screen(menu, screen);
+-        gtk_menu_attach_to_widget(menu, GTK_WIDGET(desktop), NULL);
++        gtk_menu_attach_to_widget(menu, menu_parent != NULL ? menu_parent : GTK_WIDGET(desktop), NULL);
+         /* if the toplevel is the garcon menu, it loads items asynchronously; calling _show() forces
+          * loading to complete.  otherwise, the _get_children() call would return NULL */
+         gtk_widget_show(GTK_WIDGET(menu));
+diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
+--- a/src/xfdesktop-file-icon-manager.c
++++ b/src/xfdesktop-file-icon-manager.c
+@@ -274,7 +274,8 @@ static XfceDesktop *xfdesktop_file_icon_manager_get_focused_desktop(XfdesktopIco
+ static GtkMenu *xfdesktop_file_icon_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                                              XfceDesktop *desktop,
+                                                              gint popup_x,
+-                                                             gint popup_y);
++                                                             gint popup_y,
++                                                             GtkWidget **menu_parent);
+ static void xfdesktop_file_icon_manager_activate_icons(XfdesktopIconViewManager *manager);
+ static void xfdesktop_file_icon_manager_toggle_cursor_icon(XfdesktopIconViewManager *manager);
+ static void xfdesktop_file_icon_manager_select_all_icons(XfdesktopIconViewManager *manager);
+@@ -1692,7 +1693,8 @@ static GtkMenu *
+ xfdesktop_file_icon_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                              XfceDesktop *desktop,
+                                              gint popup_x,
+-                                             gint popup_y)
++                                             gint popup_y,
++                                             GtkWidget **menu_parent)
+ {
+     XfdesktopFileIconManager *fmanager = XFDESKTOP_FILE_ICON_MANAGER(manager);
+ 
+@@ -2193,6 +2195,7 @@ xfdesktop_file_icon_manager_get_context_menu(XfdesktopIconViewManager *manager,
+ 
+     /* don't free |selected|.  the menu deactivated handler does that */
+ 
++    *menu_parent = xfdesktop_icon_view_holder_get_menu_parent(mdata->holder);
+     return GTK_MENU(menu);
+ }
+ 
+diff --git a/src/xfdesktop-icon-view-holder.c b/src/xfdesktop-icon-view-holder.c
+--- a/src/xfdesktop-icon-view-holder.c
++++ b/src/xfdesktop-icon-view-holder.c
+@@ -257,3 +257,14 @@ xfdesktop_icon_view_holder_get_icon_view(XfdesktopIconViewHolder *holder) {
+     g_return_val_if_fail(XFDESKTOP_IS_ICON_VIEW_HOLDER(holder), NULL);
+     return holder->icon_view;
+ }
++
++GtkWidget *
++xfdesktop_icon_view_holder_get_menu_parent(XfdesktopIconViewHolder *holder) {
++    g_return_val_if_fail(XFDESKTOP_IS_ICON_VIEW_HOLDER(holder), NULL);
++
++    if (xfw_windowing_get() == XFW_WINDOWING_WAYLAND) {
++        return holder->container;
++    } else {
++        return NULL;
++    }
++}
+diff --git a/src/xfdesktop-icon-view-holder.h b/src/xfdesktop-icon-view-holder.h
+--- a/src/xfdesktop-icon-view-holder.h
++++ b/src/xfdesktop-icon-view-holder.h
+@@ -38,6 +38,7 @@ XfdesktopIconViewHolder *xfdesktop_icon_view_holder_new(XfwScreen *screen,
+ 
+ XfceDesktop *xfdesktop_icon_view_holder_get_desktop(XfdesktopIconViewHolder *holder);
+ XfdesktopIconView *xfdesktop_icon_view_holder_get_icon_view(XfdesktopIconViewHolder *holder);
++GtkWidget *xfdesktop_icon_view_holder_get_menu_parent(XfdesktopIconViewHolder *holder);
+ 
+ G_END_DECLS
+ 
+diff --git a/src/xfdesktop-icon-view-manager.c b/src/xfdesktop-icon-view-manager.c
+--- a/src/xfdesktop-icon-view-manager.c
++++ b/src/xfdesktop-icon-view-manager.c
+@@ -458,7 +458,8 @@ GtkMenu *
+ xfdesktop_icon_view_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                              XfceDesktop *desktop,
+                                              gint popup_x,
+-                                             gint popup_y)
++                                             gint popup_y,
++                                             GtkWidget **menu_parent)
+ {
+     XfdesktopIconViewManagerClass *klass;
+ 
+@@ -466,7 +467,7 @@ xfdesktop_icon_view_manager_get_context_menu(XfdesktopIconViewManager *manager,
+ 
+     klass = XFDESKTOP_ICON_VIEW_MANAGER_GET_CLASS(manager);
+     if (klass->get_context_menu != NULL) {
+-        return klass->get_context_menu(manager, desktop, popup_x, popup_y);
++        return klass->get_context_menu(manager, desktop, popup_x, popup_y, menu_parent);
+     } else {
+         return NULL;
+     }
+diff --git a/src/xfdesktop-icon-view-manager.h b/src/xfdesktop-icon-view-manager.h
+--- a/src/xfdesktop-icon-view-manager.h
++++ b/src/xfdesktop-icon-view-manager.h
+@@ -55,7 +55,8 @@ struct _XfdesktopIconViewManagerClass
+     GtkMenu *(*get_context_menu)(XfdesktopIconViewManager *manager,
+                                  XfceDesktop *desktop,
+                                  gint popup_x,
+-                                 gint popup_y);
++                                 gint popup_y,
++                                 GtkWidget **menu_parent);
+ 
+     void (*activate_icons)(XfdesktopIconViewManager *manager);
+     void (*toggle_cursor_icon)(XfdesktopIconViewManager *manager);
+@@ -88,7 +89,8 @@ XfceDesktop *xfdesktop_icon_view_manager_get_focused_desktop(XfdesktopIconViewMa
+ GtkMenu *xfdesktop_icon_view_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                                       XfceDesktop *desktop,
+                                                       gint popup_x,
+-                                                      gint popup_y);
++                                                      gint popup_y,
++                                                      GtkWidget **menu_parent);
+ void xfdesktop_icon_view_manager_sort_icons(XfdesktopIconViewManager *manager,
+                                             GtkSortType sort_type,
+                                             XfdesktopIconViewManagerSortFlags flags);
+diff --git a/src/xfdesktop-window-icon-manager.c b/src/xfdesktop-window-icon-manager.c
+--- a/src/xfdesktop-window-icon-manager.c
++++ b/src/xfdesktop-window-icon-manager.c
+@@ -77,7 +77,8 @@ static XfceDesktop *xfdesktop_window_icon_manager_get_focused_desktop(XfdesktopI
+ static GtkMenu *xfdesktop_window_icon_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                                                XfceDesktop *desktop,
+                                                                gint popup_x,
+-                                                               gint popup_y);
++                                                               gint popup_y,
++                                                               GtkWidget **menu_parent);
+ static void xfdesktop_window_icon_manager_activate_icons(XfdesktopIconViewManager *manager);
+ static void xfdesktop_window_icon_manager_toggle_cursor_icon(XfdesktopIconViewManager *manager);
+ static void xfdesktop_window_icon_manager_unselect_all_icons(XfdesktopIconViewManager *manager);
+@@ -346,7 +347,8 @@ static GtkMenu *
+ xfdesktop_window_icon_manager_get_context_menu(XfdesktopIconViewManager *manager,
+                                                XfceDesktop *desktop,
+                                                gint popup_x,
+-                                               gint popup_y)
++                                               gint popup_y,
++                                               GtkWidget **menu_parent)
+ {
+     XfdesktopWindowIconManager *wmanager = XFDESKTOP_WINDOW_ICON_MANAGER(manager);
+     GHashTableIter iter;
+@@ -368,6 +370,7 @@ xfdesktop_window_icon_manager_get_context_menu(XfdesktopIconViewManager *manager
+             }
+ 
+             g_list_free_full(selected, (GDestroyNotify)gtk_tree_path_free);
++            *menu_parent = xfdesktop_icon_view_holder_get_menu_parent(mdata->holder);
+             return menu;
+         }
+     }

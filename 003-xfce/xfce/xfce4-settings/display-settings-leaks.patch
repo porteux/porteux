@@ -1,0 +1,65 @@
+Backport from upstream: fix two small memory leaks in the display settings dialog and in
+xfsettingsd when it loads a saved display profile.
+
+--- a/dialogs/display-settings/main.c
++++ b/dialogs/display-settings/main.c
+@@ -2554,6 +2554,7 @@ on_output_event (FooScrollArea *area,
+     XfceOutput *output = data;
+     XfceDisplaySettings *settings = g_object_get_data (G_OBJECT (area), "settings");
+     MirroredState state = xfce_display_settings_get_mirrored_state (settings);
++    gchar *tooltip_text;
+ 
+     /* If the mouse is inside the outputs, set the cursor to "you can move me".  See
+      * on_canvas_event() for where we reset the cursor to the default if it
+@@ -2568,7 +2569,6 @@ on_output_event (FooScrollArea *area,
+     if (event->type == FOO_BUTTON_PRESS)
+     {
+         GrabInfo *info;
+-        gchar *tooltip_text;
+         GtkBuilder *builder = xfce_display_settings_get_builder (settings);
+         GtkWidget *combobox = GTK_WIDGET (gtk_builder_get_object (builder, "randr-outputs"));
+ 
+@@ -2617,7 +2617,9 @@ on_output_event (FooScrollArea *area,
+             }
+             else
+             {
+-                set_monitors_tooltip (settings, g_strdup_printf (_("(%i, %i)"), output->x, output->y));
++                tooltip_text = g_strdup_printf (_("(%i, %i)"), output->x, output->y);
++                set_monitors_tooltip (settings, tooltip_text);
++                g_free (tooltip_text);
+             }
+ 
+             foo_scroll_area_invalidate (area);
+--- a/xfsettingsd/displays-wayland.c
++++ b/xfsettingsd/displays-wayland.c
+@@ -198,11 +198,11 @@ load_from_xfconf (XfceDisplaysHelperWayland *helper,
+     value = g_hash_table_lookup (saved_outputs, property);
+     g_free (property);
+     if (!G_VALUE_HOLDS_BOOLEAN (value))
+-        return;
++        goto out;
+ 
+     output->enabled = g_value_get_boolean (value);
+     if (!output->enabled)
+-        return;
++        goto out;
+ 
+     /* resolution */
+     property = g_strdup_printf (RESOLUTION_PROP, scheme, output_name);
+@@ -237,7 +237,7 @@ load_from_xfconf (XfceDisplaysHelperWayland *helper,
+     {
+         /* unsupported mode, abort for this output */
+         g_warning (WARNING_MESSAGE_UNKNOWN_MODE, str_value, double_value, output_name);
+-        return;
++        goto out;
+     }
+     else
+     {
+@@ -334,6 +334,7 @@ load_from_xfconf (XfceDisplaysHelperWayland *helper,
+     else
+         output->y = 0;
+ 
++out:
+     g_free (output_name);
+ }
+ 

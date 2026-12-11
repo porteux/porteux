@@ -1,0 +1,56 @@
+Backport of upstream a36f502e: the wallpaper settings follow the window to another
+monitor on Wayland too (it listened for a move signal Wayland never sends).
+
+diff --git a/settings/xfdesktop-background-settings.c b/settings/xfdesktop-background-settings.c
+--- a/settings/xfdesktop-background-settings.c
++++ b/settings/xfdesktop-background-settings.c
+@@ -1480,7 +1480,14 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+     gint workspace_num = xfdesktop_settings_get_active_workspace(background_settings, xfw_window);
+     GdkWindow *window = gtk_widget_get_window(background_settings->image_iconview);
+     GdkDisplay *display = gdk_window_get_display(window);
+-    GdkMonitor *monitor = gdk_display_get_monitor_at_window(display, window);
++    GdkMonitor *monitor = NULL;
++    GList *monitors = xfw_window_get_monitors(xfw_window);
++    if (monitors != NULL && monitors->next == NULL) {
++        monitor = xfw_monitor_get_gdk_monitor(monitors->data);
++    }
++    if (monitor == NULL) {
++        monitor = gdk_display_get_monitor_at_window(display, window);
++    }
+     gint monitor_num = xfdesktop_get_monitor_num(display, monitor);
+     gchar *monitor_name = get_monitor_name_from_gtk_widget(background_settings->xfw_screen,
+                                                            background_settings->image_iconview,
+@@ -1540,6 +1547,11 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+     xfdesktop_settings_update_iconview_folder(background_settings);
+ }
+ 
++static void
++cb_window_monitors_changed(XfwWindow *window, GParamSpec *pspec, XfdesktopBackgroundSettings *background_settings) {
++    cb_update_background_tab(window, background_settings);
++}
++
+ static void
+ cb_workspace_changed(XfwWorkspaceGroup *group,
+                      XfwWorkspace *previously_active_workspace,
+@@ -1645,8 +1657,8 @@ cb_window_opened(XfwScreen *screen, XfwWindow *window, XfdesktopBackgroundSettin
+ 
+     /* These callbacks are for updating the image_iconview when the window
+      * moves to another monitor or workspace */
+-    g_signal_connect(background_settings->xfw_window, "geometry-changed",
+-                     G_CALLBACK(cb_update_background_tab), background_settings);
++    g_signal_connect(background_settings->xfw_window, "notify::monitors",
++                     G_CALLBACK(cb_window_monitors_changed), background_settings);
+     g_signal_connect(background_settings->xfw_window, "workspace-changed",
+                      G_CALLBACK(cb_update_background_tab), background_settings);
+ 
+@@ -1815,8 +1827,8 @@ workspace_tracking_init(XfdesktopBackgroundSettings *background_settings) {
+             if (background_settings->xfw_window != NULL) {
+                 /* These callbacks are for updating the image_iconview when the window
+                  * moves to another monitor or workspace */
+-                g_signal_connect(background_settings->xfw_window, "geometry-changed",
+-                                 G_CALLBACK(cb_update_background_tab), background_settings);
++                g_signal_connect(background_settings->xfw_window, "notify::monitors",
++                                 G_CALLBACK(cb_window_monitors_changed), background_settings);
+                 g_signal_connect(background_settings->xfw_window, "workspace-changed",
+                                  G_CALLBACK(cb_update_background_tab), background_settings);
+             } else {

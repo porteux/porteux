@@ -1,0 +1,87 @@
+Window Menu, Tasklist and Pager on Wayland: bring back the workspace options and
+"Workspace Settings" when the compositor tells which workspace each window is on
+(xfwm-wayland does).
+
+--- a/common/panel-private.h
++++ b/common/panel-private.h
+@@ -34,2 +34,7 @@
+ #endif
++#ifdef ENABLE_WAYLAND
++#define WINDOWING_HAS_WINDOW_WORKSPACE() (WINDOWING_IS_X11 () || (WINDOWING_IS_WAYLAND () && gdk_wayland_display_query_registry (gdk_display_get_default (), "xfce_foreign_toplevel_manager_private_v1")))
++#else
++#define WINDOWING_HAS_WINDOW_WORKSPACE() WINDOWING_IS_X11 ()
++#endif
+ 
+--- a/plugins/pager/pager.c
++++ b/plugins/pager/pager.c
+@@ -772,3 +772,3 @@
+ 
+-  if (WINDOWING_IS_X11 ())
++  if (WINDOWING_HAS_WINDOW_WORKSPACE ())
+     {
+@@ -939,3 +939,3 @@
+   panel_return_if_fail (GTK_IS_BUTTON (object));
+-  if (WINDOWING_IS_X11 ())
++  if (WINDOWING_HAS_WINDOW_WORKSPACE ())
+     g_signal_connect (G_OBJECT (object), "clicked",
+--- a/plugins/tasklist/tasklist.c
++++ b/plugins/tasklist/tasklist.c
+@@ -260,2 +260,8 @@
+       /* not functional in x11, so avoid confusion */
++      object = gtk_builder_get_object (builder, "show-wireframes");
++      gtk_widget_hide (GTK_WIDGET (object));
++    }
++
++  if (!WINDOWING_HAS_WINDOW_WORKSPACE ())
++    {
+       object = gtk_builder_get_object (builder, "include-all-workspaces");
+@@ -264,4 +270,2 @@
+       gtk_widget_hide (GTK_WIDGET (object));
+-      object = gtk_builder_get_object (builder, "show-wireframes");
+-      gtk_widget_hide (GTK_WIDGET (object));
+     }
+--- a/plugins/tasklist/tasklist-widget.c
++++ b/plugins/tasklist/tasklist-widget.c
+@@ -701,5 +701,5 @@
+   tasklist->nrows = 1;
+-  tasklist->all_workspaces = !WINDOWING_IS_X11 ();
++  tasklist->all_workspaces = !WINDOWING_HAS_WINDOW_WORKSPACE ();
+   tasklist->button_relief = GTK_RELIEF_NORMAL;
+-  tasklist->switch_workspace = WINDOWING_IS_X11 ();
++  tasklist->switch_workspace = WINDOWING_HAS_WINDOW_WORKSPACE ();
+   tasklist->only_minimized = FALSE;
+@@ -845,3 +845,3 @@
+     case PROP_INCLUDE_ALL_WORKSPACES:
+-      xfce_tasklist_set_include_all_workspaces (tasklist, !WINDOWING_IS_X11 () || g_value_get_boolean (value));
++      xfce_tasklist_set_include_all_workspaces (tasklist, !WINDOWING_HAS_WINDOW_WORKSPACE () || g_value_get_boolean (value));
+       break;
+@@ -862,3 +862,3 @@
+     case PROP_SWITCH_WORKSPACE_ON_UNMINIMIZE:
+-      tasklist->switch_workspace = WINDOWING_IS_X11 () && g_value_get_boolean (value);
++      tasklist->switch_workspace = WINDOWING_HAS_WINDOW_WORKSPACE () && g_value_get_boolean (value);
+       break;
+--- a/plugins/windowmenu/windowmenu.c
++++ b/plugins/windowmenu/windowmenu.c
+@@ -250,5 +250,5 @@
+   plugin->workspace_actions = FALSE;
+-  plugin->workspace_names = WINDOWING_IS_X11 ();
++  plugin->workspace_names = WINDOWING_HAS_WINDOW_WORKSPACE ();
+   plugin->urgentcy_notification = TRUE;
+-  plugin->all_workspaces = WINDOWING_IS_X11 ();
++  plugin->all_workspaces = WINDOWING_HAS_WINDOW_WORKSPACE ();
+   plugin->urgent_windows = 0;
+@@ -354,3 +354,3 @@
+     case PROP_WORKSPACE_NAMES:
+-      plugin->workspace_names = WINDOWING_IS_X11 () && g_value_get_boolean (value);
++      plugin->workspace_names = WINDOWING_HAS_WINDOW_WORKSPACE () && g_value_get_boolean (value);
+       break;
+@@ -375,3 +375,3 @@
+     case PROP_ALL_WORKSPACES:
+-      plugin->all_workspaces = WINDOWING_IS_X11 () && g_value_get_boolean (value);
++      plugin->all_workspaces = WINDOWING_HAS_WINDOW_WORKSPACE () && g_value_get_boolean (value);
+       break;
+@@ -625,3 +625,3 @@
+ 
+-  if (!WINDOWING_IS_X11 ())
++  if (!WINDOWING_HAS_WINDOW_WORKSPACE ())
+     {

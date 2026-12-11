@@ -1,0 +1,14 @@
+On Wayland the 4.20 session apps cannot register with the session manager, so
+do not wait 8 seconds for them before starting autostart apps.
+
+--- a/xfce4-session/xfsm-manager.h
++++ b/xfce4-session/xfsm-manager.h
+@@ -40,7 +40,7 @@
+ #define DIE_TIMEOUT (7 * 1000)
+ #define SAVE_TIMEOUT (60 * 1000)
+ #define STARTUP_TIMEOUT (8 * 1000)
+-#define STARTUP_TIMEOUT_WAYLAND (8 * 1000)
++#define STARTUP_TIMEOUT_WAYLAND 0
+ #define RESTART_RESET_TIMEOUT (5 * 60 * 1000)
+ #define XFSM_CHOOSE_LOGOUT 0
+ #define XFSM_CHOOSE_LOAD 1

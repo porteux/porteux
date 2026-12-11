@@ -20,6 +20,10 @@ wget https://archive.xfce.org/src/apps/${PRGNAM}/${BRANCH}/${TARBALL}
 tar xf $TARBALL
 cd $PRGNAM-$VERSION
 
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
+
 sed -i "s|subdir('tests')|#subdir('tests')|g" meson.build
 
 # Guard 5 signal connections against NULL log (fails when log dir path is a stale file)

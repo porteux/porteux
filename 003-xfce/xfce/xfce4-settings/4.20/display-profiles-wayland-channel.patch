@@ -1,0 +1,347 @@
+Backport from 4.21: on Wayland, display profiles are kept in their own "displays-wl" channel,
+the one xfwm-wayland reads and writes. X11 profiles are copied over once, but not over
+a Default profile that xfwm-wayland already saved.
+
+--- a/common/display-profiles.c
++++ b/common/display-profiles.c
+@@ -20,8 +20,27 @@
+ #include "config.h"
+ #endif
+ 
++#include <gdk/gdk.h>
++#include <string.h>
++#include <xfconf/xfconf.h>
++
++#ifdef ENABLE_X11
++#include <gdk/gdkx.h>
++#endif
++
++#ifdef ENABLE_WAYLAND
++#include <gdk/gdkwayland.h>
++#endif
++
+ #include "display-profiles.h"
+ 
++#define DISPLAYS_CHANNEL_X11 "displays"
++
++#ifdef ENABLE_WAYLAND
++#define DISPLAYS_CHANNEL_WAYLAND "displays-wl"
++#define PROP_X11_MIGRATION_DONE "/X11MigrationDone"
++#endif
++
+ static gboolean
+ is_user_profile (const gchar *property,
+                  XfconfChannel *channel)
+@@ -58,6 +77,26 @@ is_user_profile (const gchar *property,
+     return is_user_profile;
+ }
+ 
++XfconfChannel *
++display_settings_profiles_channel_get (void)
++{
++#ifdef ENABLE_X11
++    if (GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
++    {
++        return xfconf_channel_get (DISPLAYS_CHANNEL_X11);
++    }
++#endif
++
++#ifdef ENABLE_WAYLAND
++    if (GDK_IS_WAYLAND_DISPLAY (gdk_display_get_default ()))
++    {
++        return xfconf_channel_get (DISPLAYS_CHANNEL_WAYLAND);
++    }
++#endif
++
++    g_error ("No supported windowing system for current environment");
++}
++
+ gboolean
+ display_settings_profile_name_exists (XfconfChannel *channel,
+                                       const gchar *new_profile_name)
+@@ -153,3 +192,159 @@ display_settings_profile_matches (const gchar *profile,
+ 
+     return all_match && n_outputs == n_infos;
+ }
++
++#ifdef ENABLE_WAYLAND
++
++static void
++migrate_profile (XfconfChannel *x11_channel,
++                 XfconfChannel *wl_channel,
++                 const gchar *profile_root_prop,
++                 gint ui_scale_factor)
++{
++    GHashTable *properties = xfconf_channel_get_properties (x11_channel, profile_root_prop);
++
++    const GValue *profile_name_value = g_hash_table_lookup (properties, profile_root_prop);
++    if (profile_name_value != NULL)
++    {
++        xfconf_channel_set_property (wl_channel, profile_root_prop, profile_name_value);
++    }
++
++    GHashTableIter iter;
++    g_hash_table_iter_init (&iter, properties);
++
++    GList *monitors = NULL;
++    gchar *property_name = NULL;
++    while (g_hash_table_iter_next (&iter, (gpointer) &property_name, NULL))
++    {
++        const gchar *last = g_strrstr (property_name, "/Active");
++        if (last != NULL && (last + strlen ("/Active"))[0] == '\0' && last > property_name)
++        {
++            const gchar *connector_name_slash = g_strrstr_len (property_name, last - property_name, "/");
++            if (connector_name_slash != NULL && connector_name_slash > property_name)
++            {
++                gchar *connector_name = g_strndup (connector_name_slash + 1, last - connector_name_slash - 1);
++                monitors = g_list_prepend (monitors, connector_name);
++            }
++        }
++    }
++
++    static const gchar *profile_copy_verbatim[] = {
++        "Active",
++        "DuplicateEDID",
++        "EDID",
++        "ModeFlags",
++        "Primary",
++        "Reflection",
++        "RefreshRate",
++        "Resolution",
++        "Rotation",
++    };
++
++    for (GList *mp = monitors; mp != NULL; mp = mp->next)
++    {
++        const gchar *connector_name = mp->data;
++        gchar *monitor_root_prop = g_strconcat (profile_root_prop, "/", connector_name, NULL);
++
++        const GValue *monitor_name_value = g_hash_table_lookup (properties, monitor_root_prop);
++        if (monitor_name_value != NULL)
++        {
++            xfconf_channel_set_property (wl_channel, monitor_root_prop, monitor_name_value);
++        }
++
++        for (gsize i = 0; i < G_N_ELEMENTS (profile_copy_verbatim); i++)
++        {
++            gchar *prop = g_strconcat (monitor_root_prop, "/", profile_copy_verbatim[i], NULL);
++            const GValue *value = g_hash_table_lookup (properties, prop);
++            if (value != NULL)
++            {
++                xfconf_channel_set_property (wl_channel, prop, value);
++            }
++
++            g_free (prop);
++        }
++
++        gchar *scale_prop = g_strconcat (monitor_root_prop, "/Scale", NULL);
++        const GValue *scale_value = g_hash_table_lookup (properties, scale_prop);
++        if (scale_value == NULL)
++        {
++            gchar *scale_x_prop = g_strconcat (monitor_root_prop, "/Scale/X", NULL);
++            scale_value = g_hash_table_lookup (properties, scale_x_prop);
++            g_free (scale_x_prop);
++        }
++        gdouble x11_scale = MAX (0.01, G_VALUE_HOLDS_DOUBLE (scale_value) ? g_value_get_double (scale_value) : 1.0);
++        gdouble wl_scale = (gdouble) ui_scale_factor / x11_scale;
++        xfconf_channel_set_double (wl_channel, scale_prop, MAX (wl_scale, 0.01));
++        g_free (scale_prop);
++
++        gchar *posx_prop = g_strconcat (monitor_root_prop, "/Position/X", NULL);
++        const GValue *posx_value = g_hash_table_lookup (properties, posx_prop);
++        gint x11_posx = G_VALUE_HOLDS_INT (posx_value) ? g_value_get_int (posx_value) : 0;
++        gint wl_posx = x11_posx / ui_scale_factor;
++        xfconf_channel_set_int (wl_channel, posx_prop, wl_posx);
++        g_free (posx_prop);
++
++        gchar *posy_prop = g_strconcat (monitor_root_prop, "/Position/Y", NULL);
++        const GValue *posy_value = g_hash_table_lookup (properties, posy_prop);
++        gint x11_posy = G_VALUE_HOLDS_INT (posy_value) ? g_value_get_int (posy_value) : 0;
++        gint wl_posy = x11_posy / ui_scale_factor;
++        xfconf_channel_set_int (wl_channel, posy_prop, wl_posy);
++        g_free (posy_prop);
++
++        g_free (monitor_root_prop);
++    }
++
++    g_list_free_full (monitors, g_free);
++    g_hash_table_destroy (properties);
++}
++
++void
++display_settings_wayland_migrate_profiles (void)
++{
++    XfconfChannel *wl_channel = xfconf_channel_get (DISPLAYS_CHANNEL_WAYLAND);
++    if (xfconf_channel_get_bool (wl_channel, PROP_X11_MIGRATION_DONE, FALSE))
++    {
++        return;
++    }
++
++    xfconf_channel_set_bool (wl_channel, PROP_X11_MIGRATION_DONE, TRUE);
++
++    XfconfChannel *xsettings = xfconf_channel_get ("xsettings");
++    gint ui_scale_factor = MAX (1, xfconf_channel_get_int (xsettings, "/Gdk/WindowScalingFactor", 1));
++
++    XfconfChannel *x11_channel = xfconf_channel_get (DISPLAYS_CHANNEL_X11);
++    GList *profiles = display_settings_get_profiles (NULL, x11_channel, FALSE);
++
++    for (GList *pp = profiles; pp != NULL; pp = pp->next)
++    {
++        const gchar *profile_id = pp->data;
++        gchar *profile_root_prop = g_strconcat ("/", profile_id, NULL);
++        migrate_profile (x11_channel, wl_channel, profile_root_prop, ui_scale_factor);
++        g_free (profile_root_prop);
++    }
++    g_list_free_full (profiles, g_free);
++
++    GHashTable *wl_default = xfconf_channel_get_properties (wl_channel, "/Default");
++    if (g_hash_table_size (wl_default) == 0)
++    {
++        migrate_profile (x11_channel, wl_channel, "/Default", ui_scale_factor);
++    }
++    g_hash_table_destroy (wl_default);
++
++    static const gchar *root_copy_verbatim[] = {
++        "/ActiveProfile",
++        "/AutoEnableProfiles",
++        "/IdentityPopups",
++        "/Notify",
++    };
++    for (gsize i = 0; i < G_N_ELEMENTS (root_copy_verbatim); i++)
++    {
++        GValue value = G_VALUE_INIT;
++        if (xfconf_channel_get_property (x11_channel, root_copy_verbatim[i], &value))
++        {
++            xfconf_channel_set_property (wl_channel, root_copy_verbatim[i], &value);
++            g_value_unset (&value);
++        }
++    }
++}
++
++#endif
+--- a/common/display-profiles.h
++++ b/common/display-profiles.h
+@@ -43,6 +43,9 @@ enum
+ #define ACTION_ON_NEW_OUTPUT_DEFAULT ACTION_ON_NEW_OUTPUT_SHOW_DIALOG
+ #define AUTO_ENABLE_PROFILES_DEFAULT AUTO_ENABLE_PROFILES_ALWAYS
+ 
++XfconfChannel *
++display_settings_profiles_channel_get (void);
++
+ gboolean
+ display_settings_profile_name_exists (XfconfChannel *channel,
+                                       const gchar *new_profile_name);
+@@ -55,6 +58,11 @@ display_settings_profile_matches (const gchar *profile,
+                                   gchar **display_infos,
+                                   XfconfChannel *channel);
+ 
++#ifdef ENABLE_WAYLAND
++void
++display_settings_wayland_migrate_profiles (void);
++#endif
++
+ G_END_DECLS
+ 
+ #endif /* !__DISPLAY_PROFILES_H__ */
+--- a/dialogs/display-settings/display-settings-wayland.c
++++ b/dialogs/display-settings/display-settings-wayland.c
+@@ -23,6 +23,7 @@
+ #include "display-settings-wayland.h"
+ #include "scrollarea.h"
+ 
++#include "common/display-profiles.h"
+ #include "common/edid.h"
+ #include "common/xfce-wlr-output-manager.h"
+ 
+@@ -35,6 +36,8 @@
+ 
+ 
+ 
++static void
++xfce_display_settings_wayland_constructed (GObject *object);
+ static void
+ xfce_display_settings_wayland_finalize (GObject *object);
+ static guint
+@@ -145,6 +148,7 @@ xfce_display_settings_wayland_class_init (XfceDisplaySettingsWaylandClass *klass
+     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
+     XfceDisplaySettingsClass *settings_class = XFCE_DISPLAY_SETTINGS_CLASS (klass);
+ 
++    gobject_class->constructed = xfce_display_settings_wayland_constructed;
+     gobject_class->finalize = xfce_display_settings_wayland_finalize;
+ 
+     settings_class->get_n_outputs = xfce_display_settings_wayland_get_n_outputs;
+@@ -189,6 +193,16 @@ xfce_display_settings_wayland_init (XfceDisplaySettingsWayland *settings)
+ 
+ 
+ 
++static void
++xfce_display_settings_wayland_constructed (GObject *object)
++{
++    display_settings_wayland_migrate_profiles ();
++
++    G_OBJECT_CLASS (xfce_display_settings_wayland_parent_class)->constructed (object);
++}
++
++
++
+ static void
+ xfce_display_settings_wayland_finalize (GObject *object)
+ {
+--- a/dialogs/display-settings/display-settings.c
++++ b/dialogs/display-settings/display-settings.c
+@@ -98,7 +98,7 @@ xfce_display_settings_init (XfceDisplaySettings *settings)
+ {
+     XfceDisplaySettingsPrivate *priv = get_instance_private (settings);
+ 
+-    priv->channel = xfconf_channel_get ("displays");
++    priv->channel = display_settings_profiles_channel_get ();
+     priv->builder = gtk_builder_new ();
+     priv->scroll_area = (GtkWidget *) foo_scroll_area_new ();
+     g_signal_connect (priv->scroll_area, "destroy", G_CALLBACK (gtk_widget_destroyed), &priv->scroll_area);
+--- a/xfsettingsd/displays-wayland.c
++++ b/xfsettingsd/displays-wayland.c
+@@ -32,6 +32,8 @@
+ 
+ 
+ 
++static void
++xfce_displays_helper_wayland_constructed (GObject *object);
+ static void
+ xfce_displays_helper_wayland_finalize (GObject *object);
+ static GPtrArray *
+@@ -85,6 +87,7 @@ xfce_displays_helper_wayland_class_init (XfceDisplaysHelperWaylandClass *klass)
+     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
+     XfceDisplaysHelperClass *helper_class = XFCE_DISPLAYS_HELPER_CLASS (klass);
+ 
++    gobject_class->constructed = xfce_displays_helper_wayland_constructed;
+     gobject_class->finalize = xfce_displays_helper_wayland_finalize;
+ 
+     helper_class->get_outputs = xfce_displays_helper_wayland_get_outputs;
+@@ -103,6 +106,16 @@ xfce_displays_helper_wayland_init (XfceDisplaysHelperWayland *helper)
+ 
+ 
+ 
++static void
++xfce_displays_helper_wayland_constructed (GObject *object)
++{
++    display_settings_wayland_migrate_profiles ();
++
++    G_OBJECT_CLASS (xfce_displays_helper_wayland_parent_class)->constructed (object);
++}
++
++
++
+ static void
+ xfce_displays_helper_wayland_finalize (GObject *object)
+ {
+--- a/xfsettingsd/displays.c
++++ b/xfsettingsd/displays.c
+@@ -126,7 +126,7 @@ xfce_displays_helper_constructed (GObject *object)
+ #endif
+ 
+         /* open the channel */
+-        priv->channel = xfconf_channel_get ("displays");
++        priv->channel = display_settings_profiles_channel_get ();
+ 
+         /* remove any leftover apply property before setting the monitor */
+         xfconf_channel_reset_property (priv->channel, APPLY_SCHEME_PROP, FALSE);

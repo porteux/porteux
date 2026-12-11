@@ -1,0 +1,58 @@
+Fix wrong panel size or position on Wayland when the screen scale changes at
+startup: screen changes that arrive while the panel is being shown were
+ignored; apply them right after instead.
+
+--- a/panel/panel-window.c
++++ b/panel/panel-window.c
+@@ -395,6 +395,7 @@
+   gchar *output_name;
+ #ifdef HAVE_GTK_LAYER_SHELL
+   guint show_id;
++  guint screen_layout_changed_id;
+   guint set_anchor_default_id;
+   gboolean in_screen_layout_changed;
+   gulong set_anchor_id;
+@@ -1085,6 +1086,8 @@
+ #ifdef HAVE_GTK_LAYER_SHELL
+   if (G_UNLIKELY (window->show_id != 0))
+     g_source_remove (window->show_id);
++  if (G_UNLIKELY (window->screen_layout_changed_id != 0))
++    g_source_remove (window->screen_layout_changed_id);
+   if (window->set_anchor_default_id != 0)
+     g_source_remove (window->set_anchor_default_id);
+ #endif
+@@ -2744,6 +2747,17 @@
+ 
+ #ifdef HAVE_GTK_LAYER_SHELL
+ static void
++panel_window_screen_layout_changed_idle (gpointer data)
++{
++  PanelWindow *window = data;
++
++  window->screen_layout_changed_id = 0;
++  panel_window_screen_layout_changed (window->xfw_screen, window);
++}
++
++
++
++static void
+ panel_window_show (gpointer data)
+ {
+   PanelWindow *window = data;
+@@ -2805,9 +2819,15 @@
+   if (gtk_layer_is_supported ())
+     {
+       if (window->in_screen_layout_changed)
+-        return;
++        {
++          if (window->screen_layout_changed_id == 0)
++            window->screen_layout_changed_id =
++              g_idle_add_once (panel_window_screen_layout_changed_idle, window);
++          return;
++        }
+       window->in_screen_layout_changed = TRUE;
+ 
++      g_clear_handle_id (&window->screen_layout_changed_id, g_source_remove);
+       g_clear_handle_id (&window->show_id, g_source_remove);
+     }
+ #endif

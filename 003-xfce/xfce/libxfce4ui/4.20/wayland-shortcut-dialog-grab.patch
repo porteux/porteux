@@ -1,0 +1,66 @@
+Shortcut capture dialog on Wayland: grab the keyboard on the dialog itself, so the
+compositor stops running its own shortcuts while you type one, and keep Super in
+the recorded shortcut (GTK wrongly marks it as used up).
+
+--- a/libxfce4kbd-private/xfce-shortcut-dialog.c
++++ b/libxfce4kbd-private/xfce-shortcut-dialog.c
+@@ -25,6 +25,10 @@
+ #include <gdk/gdkkeysyms.h>
+ #include <libxfce4util/libxfce4util.h>
+ 
++#ifdef ENABLE_WAYLAND
++#include <gdk/gdkwayland.h>
++#endif
++
+ #include "libxfce4ui/libxfce4ui.h"
+ 
+ #include "xfce-shortcut-dialog.h"
+@@ -315,6 +319,8 @@
+   GdkDisplay *display;
+   GdkSeat *seat;
+   gint response = GTK_RESPONSE_CANCEL;
++  GdkWindow *grab_window;
++  GdkSeatGrabPrepareFunc prepare_func = xfce_shortcut_dialog_prepare_grab;
+ 
+   g_return_val_if_fail (XFCE_IS_SHORTCUT_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+ 
+@@ -324,12 +330,22 @@
+   display = gtk_widget_get_display (GTK_WIDGET (dialog));
+   seat = gdk_display_get_default_seat (display);
+ 
++  grab_window = parent != NULL ? gtk_widget_get_window (parent)
++                               : gdk_screen_get_root_window (gdk_display_get_default_screen (display));
++
++#ifdef ENABLE_WAYLAND
++  if (GDK_IS_WAYLAND_DISPLAY (display))
++    {
++      gtk_widget_show (GTK_WIDGET (dialog));
++      grab_window = gtk_widget_get_window (GTK_WIDGET (dialog));
++      prepare_func = NULL;
++    }
++#endif
++
+   /* Take control on the keyboard */
+-  if (gdk_seat_grab (seat,
+-                     parent != NULL ? gtk_widget_get_window (parent)
+-                                    : gdk_screen_get_root_window (gdk_display_get_default_screen (display)),
++  if (gdk_seat_grab (seat, grab_window,
+                      GDK_SEAT_CAPABILITY_KEYBOARD, TRUE, NULL, NULL,
+-                     xfce_shortcut_dialog_prepare_grab, NULL)
++                     prepare_func, NULL)
+       == GDK_GRAB_SUCCESS)
+     {
+       /* Run the dialog and wait for the user to enter a valid shortcut */
+@@ -405,6 +421,12 @@
+   if ((modifiers & GDK_SHIFT_MASK) && (consumed & GDK_SHIFT_MASK))
+     consumed &= ~GDK_SHIFT_MASK;
+ 
++#ifdef ENABLE_WAYLAND
++  if (GDK_IS_WAYLAND_DISPLAY (gtk_widget_get_display (GTK_WIDGET (dialog)))
++      && (modifiers & GDK_SUPER_MASK) && (consumed & GDK_SUPER_MASK))
++    consumed &= ~GDK_SUPER_MASK;
++#endif
++
+   modifiers &= ~consumed;
+   modifiers &= mod_mask;
+ 

@@ -1,0 +1,17 @@
+Show the Buttons settings on Wayland: the power and brightness keys work there
+through the global shortcuts portal and use these settings.
+
+diff --git a/settings/xfpm-settings.c b/settings/xfpm-settings.c
+--- a/settings/xfpm-settings.c
++++ b/settings/xfpm-settings.c
+@@ -1633,9 +1633,7 @@ xfpm_settings_dialog_new (XfconfChannel *channel,
+ 
+   if (!WINDOWING_IS_X11 ())
+   {
+-    GtkWidget *widget = GTK_WIDGET (gtk_builder_get_object (xml, "buttons-frame"));
+-    gtk_widget_hide (widget);
+-    widget = GTK_WIDGET (gtk_builder_get_object (xml, "hbox21"));
++    GtkWidget *widget = GTK_WIDGET (gtk_builder_get_object (xml, "hbox21"));
+     gtk_widget_hide (widget);
+     widget = GTK_WIDGET (gtk_builder_get_object (xml, "dpms-sleep-label"));
+     gtk_widget_hide (widget);

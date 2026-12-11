@@ -1,0 +1,37 @@
+On Wayland, follow the Xfce "dialogs use header bars" setting instead of always
+using GTK header bars, so dialogs get normal window manager title bars by default.
+
+--- a/libxfce4ui/xfce-titled-dialog.c
++++ b/libxfce4ui/xfce-titled-dialog.c
+@@ -38,6 +38,11 @@
+ 
+ #include <gdk/gdkkeysyms.h>
+ #include <libxfce4util/libxfce4util.h>
++#include <xfconf/xfconf.h>
++
++#ifdef ENABLE_WAYLAND
++#include <gdk/gdkwayland.h>
++#endif
+ 
+ #include "libxfce4ui-private.h"
+ #include "xfce-gtk-extensions.h"
+@@ -169,6 +174,19 @@
+   settings = gtk_settings_get_default ();
+   g_object_get (settings, "gtk-dialogs-use-header", &titled_dialog->priv->use_header, NULL);
+ 
++#ifdef ENABLE_WAYLAND
++  if (GDK_IS_WAYLAND_DISPLAY (gdk_display_get_default ()))
++    {
++      titled_dialog->priv->use_header = FALSE;
++      if (xfconf_init (NULL))
++        {
++          XfconfChannel *xsettings = xfconf_channel_get ("xsettings");
++          titled_dialog->priv->use_header = xfconf_channel_get_bool (xsettings, "/Gtk/DialogsUseHeader", FALSE);
++          xfconf_shutdown ();
++        }
++    }
++#endif
++
+   G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+   titled_dialog->priv->action_area = gtk_dialog_get_action_area (GTK_DIALOG (titled_dialog));
+   G_GNUC_END_IGNORE_DEPRECATIONS
