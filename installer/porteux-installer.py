@@ -205,7 +205,7 @@ TEXT = {}
 GRUB = {
     "boot_dir": "boot/porteux",
     "files": ["boot/porteux/initrd.zst", "boot/porteux/porteux.cfg", "boot/grub/boot.img", "boot/grub/core.img"],
-    "skip": {"boot/grub/eltorito.img", "boot/grub/efi.img", "boot/grub/boot_hybrid.img"},
+    "skip": {"boot/grub/eltorito.img", "boot/grub/efi.img", "boot/grub/boot_hybrid.img", "boot/grub/grub.cfg"},
 }
 SYSLINUX = {
     "boot_dir": "boot/syslinux",
