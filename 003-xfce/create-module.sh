@@ -71,7 +71,6 @@ for package in \
 	mate-polkit \
 	network-manager-applet \
 	pavucontrol \
-	xcape \
 ; do
 bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
