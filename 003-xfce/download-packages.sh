@@ -20,5 +20,6 @@ wait_for_downloads
 ### temporary packages only for building
 
 download_package "libyaml" & # to build xfdesktop with desktop icons
+[ ! -f /usr/bin/clang ] && download_package "llvm" &
 wait_for_downloads
 

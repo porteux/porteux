@@ -99,6 +99,9 @@ installpkg $MODULE_PATH/packages/keybinder3*.txz || exit 1
 installpkg $MODULE_PATH/packages/libyaml*.txz || exit 1
 rm $MODULE_PATH/packages/libyaml*.txz
 
+[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/llvm*.txz || exit 1; }
+rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
+
 # xfce packages
 for package in \
 	libxfce4windowing \
