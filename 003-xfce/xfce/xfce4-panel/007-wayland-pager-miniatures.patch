@@ -1,0 +1,1008 @@
+Workspace Switcher: Miniature View on Wayland, drawn like WnckPager does on
+X11 (window frames, icons, stacking, click to switch, drag a window to another
+workspace). Offered only when the compositor provides
+xfwm_window_geometry_v1 (see libxfce4windowing's xfwm-window-geometry.patch);
+elsewhere the option stays insensitive as before.
+
+--- a/plugins/pager/meson.build
++++ b/plugins/pager/meson.build
+@@ -3,6 +3,8 @@ plugin_sources = [
+   'pager.h',
+   'pager-buttons.c',
+   'pager-buttons.h',
++  'pager-miniatures.c',
++  'pager-miniatures.h',
+ ]
+ 
+ plugin_install_subdir = 'xfce4' / 'panel' / 'plugins'
+--- a/plugins/pager/pager.c
++++ b/plugins/pager/pager.c
+@@ -20,2 +20,3 @@
+ #include "pager-buttons.h"
++#include "pager-miniatures.h"
+ #include "pager.h"
+@@ -37,6 +38,12 @@
+ 
+ #define WORKSPACE_SETTINGS_COMMAND "xfwm4-workspace-settings"
+ 
++#ifdef ENABLE_WAYLAND
++#define PAGER_HAS_MINIATURES() (WINDOWING_IS_X11 () || (WINDOWING_IS_WAYLAND () && gdk_wayland_display_query_registry (gdk_display_get_default (), "xfwm_window_geometry_manager_v1")))
++#else
++#define PAGER_HAS_MINIATURES() WINDOWING_IS_X11 ()
++#endif
++
+ 
+ 
+ static void
+@@ -306,7 +313,7 @@ pager_plugin_set_property (GObject *obje
+       break;
+ 
+     case PROP_MINIATURE_VIEW:
+-      plugin->miniature_view = g_value_get_boolean (value) && WINDOWING_IS_X11 ();
++      plugin->miniature_view = g_value_get_boolean (value) && PAGER_HAS_MINIATURES ();
+       if (plugin->xfw_screen != NULL)
+         pager_plugin_screen_layout_changed (plugin, NULL);
+       break;
+@@ -326,10 +333,13 @@ pager_plugin_set_property (GObject *obje
+           /* set n_rows for master plugin and consequently workspace layout:
+            * this is delayed in both cases */
+ #ifdef ENABLE_X11
+-          if (plugin->miniature_view)
++          if (plugin->miniature_view && WINDOWING_IS_X11 ())
+             wnck_pager_set_n_rows (WNCK_PAGER (plugin->pager), plugin->rows);
+           else
+ #endif
++          if (plugin->miniature_view)
++            pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
++          else
+             pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
+ 
+           /* set n_rows for other plugins: this will queue a pager re-creation */
+@@ -563,6 +573,7 @@ pager_plugin_drag_end_event (GtkWidget *
+   panel_return_if_fail (PAGER_IS_PLUGIN (plugin));
+   xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), FALSE);
+ }
++#endif
+ 
+ 
+ 
+@@ -575,6 +586,9 @@ pager_plugin_set_ratio (PagerPlugin *plu
+ 
+   g_signal_handlers_disconnect_by_func (plugin->xfw_screen, pager_plugin_set_ratio, plugin);
+ 
++  plugin->ratio = (gfloat) panel_screen_get_width (screen)
++                  / (gfloat) panel_screen_get_height (screen);
++
+   workspace = panel_utils_get_active_workspace_for_monitor (plugin->xfw_screen, monitor);
+   if (workspace == NULL)
+     {
+@@ -585,8 +599,6 @@ pager_plugin_set_ratio (PagerPlugin *plu
+       return;
+     }
+ 
+-  plugin->ratio = (gfloat) panel_screen_get_width (screen)
+-                  / (gfloat) panel_screen_get_height (screen);
+   if (xfw_workspace_get_state (workspace) & XFW_WORKSPACE_STATE_VIRTUAL)
+     {
+       GdkRectangle *rect = xfw_workspace_get_geometry (workspace);
+@@ -594,7 +606,6 @@ pager_plugin_set_ratio (PagerPlugin *plu
+       plugin->ratio *= rect->width / (panel_screen_get_width (screen) * scale_factor);
+     }
+ }
+-#endif
+ 
+ 
+ 
+@@ -661,11 +672,12 @@ pager_plugin_screen_layout_changed (Page
+   orientation = (mode != XFCE_PANEL_PLUGIN_MODE_VERTICAL) ? GTK_ORIENTATION_HORIZONTAL
+                                                           : GTK_ORIENTATION_VERTICAL;
+ 
+-#ifdef ENABLE_X11
+   if (plugin->miniature_view)
+-    {
+-      pager_plugin_set_ratio (plugin);
++    pager_plugin_set_ratio (plugin);
+ 
++#ifdef ENABLE_X11
++  if (plugin->miniature_view && WINDOWING_IS_X11 ())
++    {
+ #if WNCK_CHECK_VERSION(43, 0, 0)
+       /* using a handle allows in particular the pager not to be affected by a possible
+        * change of default wnck icon size in other plugins */
+@@ -690,6 +702,14 @@ pager_plugin_screen_layout_changed (Page
+     }
+   else
+ #endif
++  if (plugin->miniature_view)
++    {
++      plugin->pager = pager_miniatures_new (plugin->xfw_screen);
++      pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
++      pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
++      gtk_container_add (GTK_CONTAINER (plugin), plugin->pager);
++    }
++  else
+     {
+       plugin->pager = pager_buttons_new (plugin->xfw_screen);
+       pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
+@@ -840,10 +860,13 @@ pager_plugin_mode_changed (XfcePanelPlug
+                                                           : GTK_ORIENTATION_VERTICAL;
+ 
+ #ifdef ENABLE_X11
+-  if (plugin->miniature_view)
++  if (plugin->miniature_view && WINDOWING_IS_X11 ())
+     wnck_pager_set_orientation (WNCK_PAGER (plugin->pager), orientation);
+   else
+ #endif
++  if (plugin->miniature_view)
++    pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
++  else
+     pager_buttons_set_orientation (PAGER_BUTTONS (plugin->pager), orientation);
+ }
+ 
+@@ -945,7 +968,7 @@ pager_plugin_configure_plugin (XfcePanel
+   g_object_bind_property (G_OBJECT (plugin), "miniature-view",
+                           G_OBJECT (object), "active",
+                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+-  gtk_widget_set_sensitive (GTK_WIDGET (object), WINDOWING_IS_X11 ());
++  gtk_widget_set_sensitive (GTK_WIDGET (object), PAGER_HAS_MINIATURES ());
+ 
+   object = gtk_builder_get_object (builder, "rows");
+   panel_return_if_fail (GTK_IS_ADJUSTMENT (object));
+--- /dev/null
++++ b/plugins/pager/pager-miniatures.c
+@@ -0,0 +1,811 @@
++/*
++ * This library is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the Free
++ * Software Foundation; either version 2 of the License, or (at your option)
++ * any later version.
++ *
++ * This library is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
++ * more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include "pager-miniatures.h"
++
++#include "common/panel-private.h"
++#include "common/panel-utils.h"
++#include "libxfce4panel/libxfce4panel.h"
++
++#include <libxfce4ui/libxfce4ui.h>
++
++
++
++#define CELL_SPACING_PX 1
++
++#define WORKSPACE_SHADE_ALPHA 0.3
++#define ACTIVE_WINDOW_LIGHTEN_ALPHA 0.3
++
++
++
++struct _PagerMiniatures
++{
++  GtkDrawingArea __parent__;
++
++  XfwScreen *xfw_screen;
++
++  gint rows;
++  GtkOrientation orientation;
++
++  XfwWorkspace *hovered_workspace;
++
++  XfwWindow *pressed_window;
++  gdouble press_x;
++  gdouble press_y;
++  gboolean dragging;
++};
++
++enum
++{
++  PROP_0,
++  PROP_SCREEN,
++};
++
++
++
++G_DEFINE_FINAL_TYPE (PagerMiniatures, pager_miniatures, GTK_TYPE_DRAWING_AREA)
++
++
++
++static void
++pager_miniatures_get_cell (PagerMiniatures *pager,
++                           gint index,
++                           gint n_workspaces,
++                           GdkRectangle *cell)
++{
++  gint rows = CLAMP (pager->rows, 1, MAX (n_workspaces, 1));
++  gint per_row = (n_workspaces + rows - 1) / rows;
++  gint width = gtk_widget_get_allocated_width (GTK_WIDGET (pager));
++  gint height = gtk_widget_get_allocated_height (GTK_WIDGET (pager));
++  gint grid_cols, grid_rows, col, row;
++
++  if (pager->orientation == GTK_ORIENTATION_HORIZONTAL)
++    {
++      grid_cols = per_row;
++      grid_rows = rows;
++      col = index % per_row;
++      row = index / per_row;
++    }
++  else
++    {
++      grid_cols = rows;
++      grid_rows = per_row;
++      col = index / per_row;
++      row = index % per_row;
++    }
++
++  if (gtk_widget_get_direction (GTK_WIDGET (pager)) == GTK_TEXT_DIR_RTL)
++    col = grid_cols - col - 1;
++
++  cell->width = (width - (grid_cols - 1) * CELL_SPACING_PX) / grid_cols;
++  cell->height = (height - (grid_rows - 1) * CELL_SPACING_PX) / grid_rows;
++  cell->x = (cell->width + CELL_SPACING_PX) * col;
++  cell->y = (cell->height + CELL_SPACING_PX) * row;
++
++  if (col == grid_cols - 1)
++    cell->width = width - cell->x;
++  if (row == grid_rows - 1)
++    cell->height = height - cell->y;
++}
++
++
++
++static gboolean
++pager_miniatures_get_monitors_area (GList *monitors,
++                                    GdkRectangle *area)
++{
++  gboolean found = FALSE;
++
++  for (GList *lp = monitors; lp != NULL; lp = lp->next)
++    {
++      GdkRectangle geometry;
++
++      xfw_monitor_get_logical_geometry (lp->data, &geometry);
++      if (found)
++        gdk_rectangle_union (area, &geometry, area);
++      else
++        *area = geometry;
++      found = TRUE;
++    }
++
++  return found;
++}
++
++
++
++static void
++pager_miniatures_get_workspace_area (PagerMiniatures *pager,
++                                     XfwWorkspace *workspace,
++                                     GdkRectangle *area)
++{
++  XfwWorkspaceGroup *group = xfw_workspace_get_workspace_group (workspace);
++
++  if (group != NULL && pager_miniatures_get_monitors_area (xfw_workspace_group_get_monitors (group), area))
++    return;
++
++  if (pager_miniatures_get_monitors_area (xfw_screen_get_monitors (pager->xfw_screen), area))
++    return;
++
++  area->x = 0;
++  area->y = 0;
++  area->width = MAX (1, panel_screen_get_width (gdk_screen_get_default ()));
++  area->height = MAX (1, panel_screen_get_height (gdk_screen_get_default ()));
++}
++
++
++
++static gboolean
++pager_miniatures_window_is_shown (XfwWindow *window,
++                                  XfwWorkspace *workspace)
++{
++  XfwWindowState state = xfw_window_get_state (window);
++
++  if (state & (XFW_WINDOW_STATE_MINIMIZED | XFW_WINDOW_STATE_SKIP_PAGER))
++    return FALSE;
++
++  if (xfw_window_get_geometry (window)->width <= 0)
++    return FALSE;
++
++  return xfw_window_is_pinned (window) || xfw_window_is_on_workspace (window, workspace);
++}
++
++
++
++static void
++pager_miniatures_get_window_rect (XfwWindow *window,
++                                  const GdkRectangle *area,
++                                  const GdkRectangle *cell,
++                                  GdkRectangle *rect)
++{
++  GdkRectangle *geometry = xfw_window_get_geometry (window);
++
++  rect->x = cell->x + (gint) ((gdouble) (geometry->x - area->x) * cell->width / area->width);
++  rect->y = cell->y + (gint) ((gdouble) (geometry->y - area->y) * cell->height / area->height);
++  rect->width = MAX (2, (gint) ((gdouble) geometry->width * cell->width / area->width));
++  rect->height = MAX (2, (gint) ((gdouble) geometry->height * cell->height / area->height));
++}
++
++
++
++static void
++pager_miniatures_fill_rectangle (cairo_t *cr,
++                                 gdouble gray,
++                                 gdouble alpha,
++                                 const GdkRectangle *rect)
++{
++  cairo_set_source_rgba (cr, gray, gray, gray, alpha);
++  cairo_rectangle (cr, rect->x, rect->y, rect->width, rect->height);
++  cairo_fill (cr);
++}
++
++
++
++static void
++pager_miniatures_draw_window_icon (PagerMiniatures *pager,
++                                   cairo_t *cr,
++                                   XfwWindow *window,
++                                   const GdkRectangle *rect)
++{
++  gint room = MIN (rect->width, rect->height) - 2;
++  gint icon_size = room >= 32 ? 32 : 16;
++  gint scale = gtk_widget_get_scale_factor (GTK_WIDGET (pager));
++  GdkPixbuf *icon;
++  cairo_surface_t *surface;
++
++  if (room < icon_size)
++    return;
++
++  icon = xfw_window_get_icon (window, icon_size, scale);
++  if (icon == NULL)
++    return;
++
++  surface = gdk_cairo_surface_create_from_pixbuf (icon, scale, NULL);
++  cairo_set_source_surface (cr, surface,
++                            rect->x + (rect->width - icon_size) / 2,
++                            rect->y + (rect->height - icon_size) / 2);
++  cairo_paint (cr);
++  cairo_surface_destroy (surface);
++}
++
++
++
++static void
++pager_miniatures_draw_window (PagerMiniatures *pager,
++                              cairo_t *cr,
++                              XfwWindow *window,
++                              const GdkRectangle *rect,
++                              const GdkRGBA *border)
++{
++  GtkStyleContext *context = gtk_widget_get_style_context (GTK_WIDGET (pager));
++  GdkRectangle inner = { rect->x + 1, rect->y + 1, MAX (0, rect->width - 2), MAX (0, rect->height - 2) };
++
++  gtk_render_background (context, cr, inner.x, inner.y, inner.width, inner.height);
++  if (window == xfw_screen_get_active_window (pager->xfw_screen))
++    pager_miniatures_fill_rectangle (cr, 1.0, ACTIVE_WINDOW_LIGHTEN_ALPHA, &inner);
++
++  pager_miniatures_draw_window_icon (pager, cr, window, rect);
++
++  gtk_render_frame (context, cr, rect->x + 0.5, rect->y + 0.5, MAX (0, rect->width - 1), MAX (0, rect->height - 1));
++  gdk_cairo_set_source_rgba (cr, border);
++  cairo_set_line_width (cr, 1.0);
++  cairo_rectangle (cr, rect->x + 0.5, rect->y + 0.5, MAX (0, rect->width - 1), MAX (0, rect->height - 1));
++  cairo_stroke (cr);
++}
++
++
++
++static void
++pager_miniatures_draw_workspace (PagerMiniatures *pager,
++                                 cairo_t *cr,
++                                 XfwWorkspace *workspace,
++                                 XfwWorkspace *active_workspace,
++                                 const GdkRectangle *cell)
++{
++  GtkStyleContext *context = gtk_widget_get_style_context (GTK_WIDGET (pager));
++  GtkStateFlags state = GTK_STATE_FLAG_NORMAL;
++  GdkRectangle area;
++  GdkRGBA border;
++
++  if (workspace == active_workspace)
++    state |= GTK_STATE_FLAG_SELECTED;
++  else if (workspace == pager->hovered_workspace)
++    state |= GTK_STATE_FLAG_PRELIGHT;
++
++  gtk_style_context_save (context);
++  gtk_style_context_set_state (context, state);
++  gtk_render_background (context, cr, cell->x, cell->y, cell->width, cell->height);
++  pager_miniatures_fill_rectangle (cr, 0.0, WORKSPACE_SHADE_ALPHA, cell);
++
++  gtk_style_context_get_color (context, state, &border);
++  pager_miniatures_get_workspace_area (pager, workspace, &area);
++
++  cairo_save (cr);
++  cairo_rectangle (cr, cell->x, cell->y, cell->width, cell->height);
++  cairo_clip (cr);
++
++  for (GList *lp = xfw_screen_get_windows_stacked (pager->xfw_screen); lp != NULL; lp = lp->next)
++    {
++      GdkRectangle rect;
++
++      if (!pager_miniatures_window_is_shown (lp->data, workspace))
++        continue;
++
++      pager_miniatures_get_window_rect (lp->data, &area, cell, &rect);
++      pager_miniatures_draw_window (pager, cr, lp->data, &rect, &border);
++    }
++
++  cairo_restore (cr);
++  gtk_style_context_restore (context);
++}
++
++
++
++static gboolean
++pager_miniatures_draw (GtkWidget *widget,
++                       cairo_t *cr)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (widget);
++  GdkMonitor *monitor = panel_utils_get_monitor_at_widget (widget);
++  XfwWorkspace *active_workspace = panel_utils_get_active_workspace_for_monitor (pager->xfw_screen, monitor);
++  GList *workspaces = panel_utils_list_workspaces_for_monitor (pager->xfw_screen, monitor);
++  gint n_workspaces = g_list_length (workspaces);
++  gint index = 0;
++
++  gtk_render_background (gtk_widget_get_style_context (widget), cr, 0, 0,
++                         gtk_widget_get_allocated_width (widget),
++                         gtk_widget_get_allocated_height (widget));
++
++  for (GList *lp = workspaces; lp != NULL; lp = lp->next, index++)
++    {
++      GdkRectangle cell;
++
++      pager_miniatures_get_cell (pager, index, n_workspaces, &cell);
++      pager_miniatures_draw_workspace (pager, cr, lp->data, active_workspace, &cell);
++    }
++
++  g_list_free (workspaces);
++
++  return FALSE;
++}
++
++
++
++static XfwWorkspace *
++pager_miniatures_workspace_at (PagerMiniatures *pager,
++                               gdouble x,
++                               gdouble y,
++                               GdkRectangle *cell)
++{
++  GdkMonitor *monitor = panel_utils_get_monitor_at_widget (GTK_WIDGET (pager));
++  GList *workspaces = panel_utils_list_workspaces_for_monitor (pager->xfw_screen, monitor);
++  gint n_workspaces = g_list_length (workspaces);
++  XfwWorkspace *found = NULL;
++  gint index = 0;
++
++  for (GList *lp = workspaces; lp != NULL; lp = lp->next, index++)
++    {
++      pager_miniatures_get_cell (pager, index, n_workspaces, cell);
++      if (x >= cell->x && x < cell->x + cell->width
++          && y >= cell->y && y < cell->y + cell->height)
++        {
++          found = lp->data;
++          break;
++        }
++    }
++
++  g_list_free (workspaces);
++
++  return found;
++}
++
++
++
++static XfwWindow *
++pager_miniatures_window_at (PagerMiniatures *pager,
++                            XfwWorkspace *workspace,
++                            const GdkRectangle *cell,
++                            gdouble x,
++                            gdouble y)
++{
++  GdkRectangle area;
++
++  pager_miniatures_get_workspace_area (pager, workspace, &area);
++
++  for (GList *lp = g_list_last (xfw_screen_get_windows_stacked (pager->xfw_screen)); lp != NULL; lp = lp->prev)
++    {
++      GdkRectangle rect;
++
++      if (!pager_miniatures_window_is_shown (lp->data, workspace))
++        continue;
++
++      pager_miniatures_get_window_rect (lp->data, &area, cell, &rect);
++      if (x >= rect.x && x < rect.x + rect.width
++          && y >= rect.y && y < rect.y + rect.height)
++        return lp->data;
++    }
++
++  return NULL;
++}
++
++
++
++static void
++pager_miniatures_activate_window (PagerMiniatures *pager,
++                                  XfwWindow *window,
++                                  guint32 event_time)
++{
++  GList *seats = xfw_screen_get_seats (pager->xfw_screen);
++  GError *error = NULL;
++
++  if (!xfw_window_activate (window, seats != NULL ? seats->data : NULL, event_time, &error))
++    {
++      g_warning ("Unable to activate window: %s", error->message);
++      g_error_free (error);
++    }
++}
++
++
++
++static void
++pager_miniatures_move_window (XfwWindow *window,
++                              XfwWorkspace *workspace)
++{
++  GError *error = NULL;
++
++  if (xfw_window_is_on_workspace (window, workspace))
++    return;
++
++  if (!xfw_window_move_to_workspace (window, workspace, &error))
++    {
++      g_warning ("Unable to move window to workspace: %s", error->message);
++      g_error_free (error);
++    }
++}
++
++
++
++static void
++pager_miniatures_activate_workspace (XfwWorkspace *workspace)
++{
++  GError *error = NULL;
++
++  if (xfw_workspace_get_state (workspace) & XFW_WORKSPACE_STATE_ACTIVE)
++    return;
++
++  if (!xfw_workspace_activate (workspace, &error))
++    {
++      g_warning ("Unable to activate workspace: %s", error->message);
++      g_error_free (error);
++    }
++}
++
++
++
++static void
++pager_miniatures_block_autohide (PagerMiniatures *pager,
++                                 gboolean blocked)
++{
++  GtkWidget *plugin = gtk_widget_get_ancestor (GTK_WIDGET (pager), XFCE_TYPE_PANEL_PLUGIN);
++
++  if (plugin != NULL)
++    xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), blocked);
++}
++
++
++
++static void
++pager_miniatures_reset_press (PagerMiniatures *pager)
++{
++  pager->pressed_window = NULL;
++  if (pager->dragging)
++    {
++      pager->dragging = FALSE;
++      pager_miniatures_block_autohide (pager, FALSE);
++    }
++}
++
++
++
++static void
++pager_miniatures_set_hovered (PagerMiniatures *pager,
++                              XfwWorkspace *workspace)
++{
++  if (workspace == pager->hovered_workspace)
++    return;
++
++  pager->hovered_workspace = workspace;
++  gtk_widget_queue_draw (GTK_WIDGET (pager));
++}
++
++
++
++static gboolean
++pager_miniatures_button_press_event (GtkWidget *widget,
++                                     GdkEventButton *event)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (widget);
++  XfwWorkspace *workspace;
++  GdkRectangle cell;
++
++  if (event->button != 1 || event->type != GDK_BUTTON_PRESS)
++    return FALSE;
++
++  pager_miniatures_reset_press (pager);
++  workspace = pager_miniatures_workspace_at (pager, event->x, event->y, &cell);
++  if (workspace != NULL)
++    pager->pressed_window = pager_miniatures_window_at (pager, workspace, &cell, event->x, event->y);
++  pager->press_x = event->x;
++  pager->press_y = event->y;
++
++  return TRUE;
++}
++
++
++
++static gboolean
++pager_miniatures_button_release_event (GtkWidget *widget,
++                                       GdkEventButton *event)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (widget);
++  XfwWindow *window = pager->pressed_window;
++  gboolean dragged = pager->dragging;
++  XfwWorkspace *workspace;
++  GdkRectangle cell;
++
++  if (event->button != 1)
++    return FALSE;
++
++  pager_miniatures_reset_press (pager);
++  workspace = pager_miniatures_workspace_at (pager, event->x, event->y, &cell);
++  if (workspace == NULL)
++    return TRUE;
++
++  if (dragged && window != NULL)
++    {
++      pager_miniatures_move_window (window, workspace);
++      return TRUE;
++    }
++
++  pager_miniatures_activate_workspace (workspace);
++  if (window != NULL)
++    pager_miniatures_activate_window (pager, window, event->time);
++
++  return TRUE;
++}
++
++
++
++static gboolean
++pager_miniatures_motion_notify_event (GtkWidget *widget,
++                                      GdkEventMotion *event)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (widget);
++  GdkRectangle cell;
++  XfwWorkspace *workspace = pager_miniatures_workspace_at (pager, event->x, event->y, &cell);
++
++  pager_miniatures_set_hovered (pager, workspace);
++
++  if (pager->pressed_window != NULL && !pager->dragging
++      && gtk_drag_check_threshold (widget, pager->press_x, pager->press_y, event->x, event->y))
++    {
++      pager->dragging = TRUE;
++      pager_miniatures_block_autohide (pager, TRUE);
++    }
++
++  return FALSE;
++}
++
++
++
++static gboolean
++pager_miniatures_grab_broken_event (GtkWidget *widget,
++                                    GdkEventGrabBroken *event)
++{
++  pager_miniatures_reset_press (PAGER_MINIATURES (widget));
++
++  return FALSE;
++}
++
++
++
++static void
++pager_miniatures_unrealize (GtkWidget *widget)
++{
++  pager_miniatures_reset_press (PAGER_MINIATURES (widget));
++
++  GTK_WIDGET_CLASS (pager_miniatures_parent_class)->unrealize (widget);
++}
++
++
++
++static gboolean
++pager_miniatures_leave_notify_event (GtkWidget *widget,
++                                     GdkEventCrossing *event)
++{
++  pager_miniatures_set_hovered (PAGER_MINIATURES (widget), NULL);
++
++  return FALSE;
++}
++
++
++
++static gboolean
++pager_miniatures_query_tooltip (GtkWidget *widget,
++                                gint x,
++                                gint y,
++                                gboolean keyboard_mode,
++                                GtkTooltip *tooltip)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (widget);
++  GdkRectangle cell;
++  XfwWorkspace *workspace = pager_miniatures_workspace_at (pager, x, y, &cell);
++  XfwWindow *window;
++  const gchar *text;
++
++  if (workspace == NULL)
++    return FALSE;
++
++  window = pager_miniatures_window_at (pager, workspace, &cell, x, y);
++  text = window != NULL ? xfw_window_get_name (window) : xfw_workspace_get_name (workspace);
++  if (xfce_str_is_empty (text))
++    return FALSE;
++
++  gtk_tooltip_set_text (tooltip, text);
++
++  return TRUE;
++}
++
++
++
++static void
++pager_miniatures_window_opened (XfwScreen *screen,
++                                XfwWindow *window,
++                                PagerMiniatures *pager)
++{
++  static const gchar *redraw_signals[] = {
++    "geometry-changed", "state-changed", "workspace-changed", "icon-changed",
++  };
++
++  g_signal_handlers_disconnect_by_func (window, gtk_widget_queue_draw, pager);
++  for (guint i = 0; i < G_N_ELEMENTS (redraw_signals); i++)
++    g_signal_connect_object (window, redraw_signals[i],
++                             G_CALLBACK (gtk_widget_queue_draw), pager, G_CONNECT_SWAPPED);
++
++  gtk_widget_queue_draw (GTK_WIDGET (pager));
++}
++
++
++
++static void
++pager_miniatures_window_closed (XfwScreen *screen,
++                                XfwWindow *window,
++                                PagerMiniatures *pager)
++{
++  if (pager->pressed_window == window)
++    pager->pressed_window = NULL;
++
++  gtk_widget_queue_draw (GTK_WIDGET (pager));
++}
++
++
++
++static void
++pager_miniatures_workspace_removed (XfwWorkspaceGroup *group,
++                                    XfwWorkspace *workspace,
++                                    PagerMiniatures *pager)
++{
++  if (pager->hovered_workspace == workspace)
++    pager->hovered_workspace = NULL;
++
++  gtk_widget_queue_resize (GTK_WIDGET (pager));
++}
++
++
++
++static void
++pager_miniatures_workspace_group_created (XfwWorkspaceManager *manager,
++                                          XfwWorkspaceGroup *group,
++                                          PagerMiniatures *pager)
++{
++  g_signal_connect_object (group, "active-workspace-changed",
++                           G_CALLBACK (gtk_widget_queue_draw), pager, G_CONNECT_SWAPPED);
++  g_signal_connect_object (group, "workspace-added",
++                           G_CALLBACK (gtk_widget_queue_resize), pager, G_CONNECT_SWAPPED);
++  g_signal_connect_object (group, "workspace-removed",
++                           G_CALLBACK (pager_miniatures_workspace_removed), pager, 0);
++  g_signal_connect_object (group, "monitors-changed",
++                           G_CALLBACK (gtk_widget_queue_resize), pager, G_CONNECT_SWAPPED);
++}
++
++
++
++static void
++pager_miniatures_set_screen (PagerMiniatures *pager,
++                             XfwScreen *screen)
++{
++  XfwWorkspaceManager *manager = xfw_screen_get_workspace_manager (screen);
++
++  pager->xfw_screen = g_object_ref (screen);
++
++  g_signal_connect_object (screen, "window-opened",
++                           G_CALLBACK (pager_miniatures_window_opened), pager, 0);
++  g_signal_connect_object (screen, "window-closed",
++                           G_CALLBACK (pager_miniatures_window_closed), pager, 0);
++  g_signal_connect_object (screen, "window-stacking-changed",
++                           G_CALLBACK (gtk_widget_queue_draw), pager, G_CONNECT_SWAPPED);
++  g_signal_connect_object (screen, "active-window-changed",
++                           G_CALLBACK (gtk_widget_queue_draw), pager, G_CONNECT_SWAPPED);
++  for (GList *lp = xfw_screen_get_windows (screen); lp != NULL; lp = lp->next)
++    pager_miniatures_window_opened (screen, lp->data, pager);
++
++  g_signal_connect_object (manager, "workspace-group-created",
++                           G_CALLBACK (pager_miniatures_workspace_group_created), pager, 0);
++  for (GList *lp = xfw_workspace_manager_list_workspace_groups (manager); lp != NULL; lp = lp->next)
++    pager_miniatures_workspace_group_created (manager, lp->data, pager);
++}
++
++
++
++static void
++pager_miniatures_set_property (GObject *object,
++                               guint prop_id,
++                               const GValue *value,
++                               GParamSpec *pspec)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (object);
++
++  switch (prop_id)
++    {
++    case PROP_SCREEN:
++      pager_miniatures_set_screen (pager, g_value_get_object (value));
++      break;
++
++    default:
++      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
++      break;
++    }
++}
++
++
++
++static void
++pager_miniatures_finalize (GObject *object)
++{
++  PagerMiniatures *pager = PAGER_MINIATURES (object);
++
++  g_clear_object (&pager->xfw_screen);
++
++  G_OBJECT_CLASS (pager_miniatures_parent_class)->finalize (object);
++}
++
++
++
++static void
++pager_miniatures_class_init (PagerMiniaturesClass *klass)
++{
++  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
++  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++  gobject_class->set_property = pager_miniatures_set_property;
++  gobject_class->finalize = pager_miniatures_finalize;
++
++  widget_class->draw = pager_miniatures_draw;
++  widget_class->button_press_event = pager_miniatures_button_press_event;
++  widget_class->button_release_event = pager_miniatures_button_release_event;
++  widget_class->motion_notify_event = pager_miniatures_motion_notify_event;
++  widget_class->leave_notify_event = pager_miniatures_leave_notify_event;
++  widget_class->grab_broken_event = pager_miniatures_grab_broken_event;
++  widget_class->unrealize = pager_miniatures_unrealize;
++  widget_class->query_tooltip = pager_miniatures_query_tooltip;
++
++  gtk_widget_class_set_css_name (widget_class, "wnck-pager");
++
++  g_object_class_install_property (gobject_class,
++                                   PROP_SCREEN,
++                                   g_param_spec_object ("screen", NULL, NULL,
++                                                        XFW_TYPE_SCREEN,
++                                                        G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS
++                                                          | G_PARAM_CONSTRUCT_ONLY));
++}
++
++
++
++static void
++pager_miniatures_init (PagerMiniatures *pager)
++{
++  pager->rows = 1;
++  pager->orientation = GTK_ORIENTATION_HORIZONTAL;
++
++  gtk_widget_add_events (GTK_WIDGET (pager),
++                         GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK
++                           | GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK
++                           | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
++  gtk_widget_set_has_tooltip (GTK_WIDGET (pager), TRUE);
++}
++
++
++
++GtkWidget *
++pager_miniatures_new (XfwScreen *screen)
++{
++  panel_return_val_if_fail (XFW_IS_SCREEN (screen), NULL);
++
++  return g_object_new (PAGER_TYPE_MINIATURES, "screen", screen, NULL);
++}
++
++
++
++void
++pager_miniatures_set_orientation (PagerMiniatures *pager,
++                                  GtkOrientation orientation)
++{
++  panel_return_if_fail (PAGER_IS_MINIATURES (pager));
++
++  pager->orientation = orientation;
++  gtk_widget_queue_draw (GTK_WIDGET (pager));
++}
++
++
++
++void
++pager_miniatures_set_n_rows (PagerMiniatures *pager,
++                             gint rows)
++{
++  panel_return_if_fail (PAGER_IS_MINIATURES (pager));
++
++  pager->rows = rows;
++  gtk_widget_queue_resize (GTK_WIDGET (pager));
++}
+--- /dev/null
++++ b/plugins/pager/pager-miniatures.h
+@@ -0,0 +1,41 @@
++/*
++ * This library is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the Free
++ * Software Foundation; either version 2 of the License, or (at your option)
++ * any later version.
++ *
++ * This library is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
++ * more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#ifndef __PAGER_MINIATURES_H__
++#define __PAGER_MINIATURES_H__
++
++#include <gtk/gtk.h>
++#include <libxfce4windowing/libxfce4windowing.h>
++
++G_BEGIN_DECLS
++
++#define PAGER_TYPE_MINIATURES (pager_miniatures_get_type ())
++G_DECLARE_FINAL_TYPE (PagerMiniatures, pager_miniatures, PAGER, MINIATURES, GtkDrawingArea)
++
++GtkWidget *
++pager_miniatures_new (XfwScreen *screen);
++
++void
++pager_miniatures_set_orientation (PagerMiniatures *pager,
++                                  GtkOrientation orientation);
++
++void
++pager_miniatures_set_n_rows (PagerMiniatures *pager,
++                             gint rows);
++
++G_END_DECLS
++
++#endif
