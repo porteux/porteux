@@ -122,6 +122,7 @@ for package in \
 	pamixer \
 	webp-pixbuf-loader \
 	wireplumber \
+	wl-clipboard \
 	wlr-randr \
 	xdg-desktop-portal \
 	xdg-desktop-portal-gtk \
