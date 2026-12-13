@@ -20,6 +20,10 @@ VERSION=${info#* }
 tar xf $PRGNAM-$VERSION.tar.?z*
 cd $PRGNAM-$VERSION
 
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
+
 cmake -B build -S . \
 	-G Ninja \
 	-DCMAKE_AR=/usr/bin/gcc-ar \
