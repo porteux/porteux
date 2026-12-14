@@ -14,8 +14,9 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-VERSION=$(download_master_from_github fulalas $PRGNAM) || exit 1
+download_master_from_github fulalas $PRGNAM >/dev/null || exit 1
 cd $PRGNAM-master
+VERSION=$(cat VERSION)
 
 mkdir meson-build && cd meson-build
 CC=clang \
