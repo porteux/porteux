@@ -1,0 +1,105 @@
+Wayland: list a window in xfw_screen_get_windows() only once window-opened is
+emitted. Before, a new window was listed one round trip early with no app, so
+a panel starting at that moment crashed in the tasklist or showed it twice.
+window-closed is now only sent for opened windows, as on X11.
+
+diff --git a/libxfce4windowing/xfw-screen-wayland.c b/libxfce4windowing/xfw-screen-wayland.c
+index b3fcaea..cfb9c22 100644
+--- a/libxfce4windowing/xfw-screen-wayland.c
++++ b/libxfce4windowing/xfw-screen-wayland.c
+@@ -178,7 +178,7 @@ xfw_screen_wayland_constructed(GObject *obj) {
+         }
+ 
+         if (wscreen->xfce_toplevel_manager != NULL) {
+-            if (wscreen->windows != NULL) {
++            if (g_hash_table_size(wscreen->wlr_windows) > 0) {
+                 // If we have the xfce toplevel manager and at least one window,
+                 // then one of the previous roundtrips will have caused us to
+                 // request xfce toplevel handles.  All that should take one more
+@@ -468,10 +468,16 @@ static void
+ window_closed(XfwWindowWayland *window, XfwScreenWayland *wscreen) {
+     g_object_ref(window);
+     g_signal_handlers_disconnect_by_func(window, window_closed, wscreen);
+-    wscreen->windows = g_list_remove(wscreen->windows, window);
++    GList *link = g_list_find(wscreen->windows, window);
++    gboolean opened = link != NULL;
++    if (opened) {
++        wscreen->windows = g_list_delete_link(wscreen->windows, link);
++    }
+     wscreen->windows_stacked = g_list_remove(wscreen->windows_stacked, window);
+     g_hash_table_remove(wscreen->wlr_windows, _xfw_window_wayland_get_wlr_handle(window));
+-    g_signal_emit_by_name(wscreen, "window-closed", window);
++    if (opened) {
++        g_signal_emit_by_name(wscreen, "window-closed", window);
++    }
+ 
+     XfwScreen *screen = XFW_SCREEN(wscreen);
+     if (XFW_WINDOW(window) == xfw_screen_get_active_window(screen)) {
+@@ -501,8 +507,6 @@ toplevel_manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *w
+     {
+         _xfw_window_wayland_follow_geometry(window, screen->geometry_manager);
+     }
+-    screen->windows = g_list_prepend(screen->windows, window);
+-    screen->windows_stacked = g_list_prepend(screen->windows_stacked, window);
+     g_hash_table_insert(screen->wlr_windows, wlr_toplevel, window);
+     g_signal_connect(window, "closed", G_CALLBACK(window_closed), screen);
+ }
+@@ -534,8 +538,11 @@ gboolean
+ _xfw_screen_wayland_follow_geometry(XfwScreenWayland *screen) {
+     if (screen->geometry_manager != NULL && !screen->geometry_followed) {
+         screen->geometry_followed = TRUE;
+-        for (GList *l = screen->windows; l != NULL; l = l->next) {
+-            _xfw_window_wayland_follow_geometry(XFW_WINDOW_WAYLAND(l->data), screen->geometry_manager);
++        GHashTableIter iter;
++        gpointer window;
++        g_hash_table_iter_init(&iter, screen->wlr_windows);
++        while (g_hash_table_iter_next(&iter, NULL, &window)) {
++            _xfw_window_wayland_follow_geometry(XFW_WINDOW_WAYLAND(window), screen->geometry_manager);
+         }
+     }
+     return screen->geometry_manager != NULL;
+@@ -546,6 +553,12 @@ _xfw_screen_wayland_is_geometry_followed(XfwScreenWayland *screen) {
+     return screen->geometry_followed;
+ }
+ 
++void
++_xfw_screen_wayland_window_opened(XfwScreenWayland *screen, XfwWindowWayland *window) {
++    screen->windows = g_list_prepend(screen->windows, window);
++    screen->windows_stacked = g_list_insert_sorted(screen->windows_stacked, window, compare_stacking_positions);
++}
++
+ void
+ _xfw_screen_wayland_window_stacking_changed(XfwScreenWayland *screen) {
+     if (screen->restack_idle_id == 0) {
+diff --git a/libxfce4windowing/xfw-screen-wayland.h b/libxfce4windowing/xfw-screen-wayland.h
+index af3c1d7..55e9955 100644
+--- a/libxfce4windowing/xfw-screen-wayland.h
++++ b/libxfce4windowing/xfw-screen-wayland.h
+@@ -29,6 +29,7 @@
+ 
+ #include "xfw-screen-private.h"
+ #include "xfw-seat-wayland.h"
++#include "xfw-window-wayland.h"
+ #include "xfw-window.h"
+ #include "xfw-workspace.h"
+ 
+@@ -45,6 +46,7 @@ XfwWorkspace *_xfw_screen_wayland_get_window_workspace(XfwScreenWayland *screen,
+ 
+ gboolean _xfw_screen_wayland_follow_geometry(XfwScreenWayland *screen);
+ gboolean _xfw_screen_wayland_is_geometry_followed(XfwScreenWayland *screen);
++void _xfw_screen_wayland_window_opened(XfwScreenWayland *screen, XfwWindowWayland *window);
+ void _xfw_screen_wayland_window_stacking_changed(XfwScreenWayland *screen);
+ 
+ G_END_DECLS
+diff --git a/libxfce4windowing/xfw-window-wayland.c b/libxfce4windowing/xfw-window-wayland.c
+index 4329637..de56d26 100644
+--- a/libxfce4windowing/xfw-window-wayland.c
++++ b/libxfce4windowing/xfw-window-wayland.c
+@@ -1114,6 +1114,7 @@ wlr_toplevel_done(void *data, struct zwlr_foreign_toplevel_handle_v1 *wl_topleve
+             }
+ 
+             window->priv->created_emitted = TRUE;
++            _xfw_screen_wayland_window_opened(XFW_SCREEN_WAYLAND(screen), window);
+             g_signal_emit_by_name(screen, "window-opened", window);
+             if (window->priv->state & XFW_WINDOW_STATE_ACTIVE) {
+                 _xfw_screen_set_active_window(screen, XFW_WINDOW(window));
