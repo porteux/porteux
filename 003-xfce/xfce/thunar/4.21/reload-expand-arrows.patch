@@ -1,0 +1,45 @@
+Reload updates the expand arrows of collapsed folders in the details view:
+arrows appear for folders that got content and disappear for folders left empty.
+
+diff --git a/thunar/thunar-io-jobs.c b/thunar/thunar-io-jobs.c
+index 7208d0f..cd84d7d 100644
+--- a/thunar/thunar-io-jobs.c
++++ b/thunar/thunar-io-jobs.c
+@@ -2150,6 +2150,7 @@ _thunar_job_check_empty (ThunarJob *job,
+           /* The first one is owneed by the enumerator, so just increase the ref count */
+           g_object_ref (info);
+ 
++          *is_empty = TRUE;
+           while (info != NULL)
+             {
+               /* abort on cancellation */
+diff --git a/thunar/thunar-tree-view-model.c b/thunar/thunar-tree-view-model.c
+index e1a9f8a..4c0e77f 100644
+--- a/thunar/thunar-tree-view-model.c
++++ b/thunar/thunar-tree-view-model.c
+@@ -2266,12 +2266,14 @@ _thunar_tree_view_model_node_check_empty_job_finished (ThunarTreeViewModel *mode
+           is_empty = (gboolean *) value;
+           node = thunar_tree_view_model_locate_file (model, thunar_file);
+ 
+-          if (node == NULL)
++          if (node == NULL || node->can_expand != can_expand_loading)
+             continue;
+ 
+           if (*is_empty)
+             {
+               node->can_expand = can_expand_no;
++              if (thunar_tree_view_model_node_has_dummy_child (node))
++                thunar_tree_view_model_node_drop_dummy_child (node);
+               continue;
+             }
+ 
+@@ -3160,6 +3162,9 @@ thunar_tree_view_model_dir_files_changed (Node       *node_parent,
+       if (node == NULL)
+         continue;
+ 
++      if (!node->loaded && thunar_file_is_directory (file))
++        node->can_expand = can_expand_unknown;
++
+       iter = node->ptr;
+ 
+       pos_before = g_sequence_iter_get_position (iter);
