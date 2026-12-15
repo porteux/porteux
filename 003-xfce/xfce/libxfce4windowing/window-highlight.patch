@@ -1,0 +1,114 @@
+Add xfw_window_set_highlighted(): on Wayland it asks the compositor to draw
+an outline around the window (xfce_foreign_toplevel_handle_v1 highlight and
+unhighlight requests). Unsupported elsewhere.
+
+diff --git a/libxfce4windowing/libxfce4windowing.symbols b/libxfce4windowing/libxfce4windowing.symbols
+index 2f92a8b..e5ba917 100644
+--- a/libxfce4windowing/libxfce4windowing.symbols
++++ b/libxfce4windowing/libxfce4windowing.symbols
+@@ -102,6 +102,7 @@ xfw_window_set_below
+ xfw_window_set_button_geometry
+ xfw_window_set_fullscreen
+ xfw_window_set_geometry
++xfw_window_set_highlighted
+ xfw_window_set_maximized
+ xfw_window_set_minimized
+ xfw_window_set_pinned
+diff --git a/libxfce4windowing/xfw-window-private.h b/libxfce4windowing/xfw-window-private.h
+index a55f9c4..580c6cb 100644
+--- a/libxfce4windowing/xfw-window-private.h
++++ b/libxfce4windowing/xfw-window-private.h
+@@ -78,6 +78,7 @@ struct _XfwWindowClass {
+     gboolean (*set_shaded)(XfwWindow *window, gboolean is_shaded, GError **error);
+     gboolean (*set_above)(XfwWindow *window, gboolean is_above, GError **error);
+     gboolean (*set_below)(XfwWindow *window, gboolean is_below, GError **error);
++    gboolean (*set_highlighted)(XfwWindow *window, gboolean is_highlighted, GError **error);
+ 
+     gboolean (*is_on_workspace)(XfwWindow *window, XfwWorkspace *workspace);
+     gboolean (*is_in_viewport)(XfwWindow *window, XfwWorkspace *workspace);
+diff --git a/libxfce4windowing/xfw-window-wayland.c b/libxfce4windowing/xfw-window-wayland.c
+index 8c45a51..4329637 100644
+--- a/libxfce4windowing/xfw-window-wayland.c
++++ b/libxfce4windowing/xfw-window-wayland.c
+@@ -124,6 +124,7 @@ static gboolean xfw_window_wayland_set_pinned(XfwWindow *window, gboolean is_pin
+ static gboolean xfw_window_wayland_set_shaded(XfwWindow *window, gboolean is_pinned, GError **error);
+ static gboolean xfw_window_wayland_set_above(XfwWindow *window, gboolean is_above, GError **error);
+ static gboolean xfw_window_wayland_set_below(XfwWindow *window, gboolean is_below, GError **error);
++static gboolean xfw_window_wayland_set_highlighted(XfwWindow *window, gboolean is_highlighted, GError **error);
+ static gboolean xfw_window_wayland_is_on_workspace(XfwWindow *window, XfwWorkspace *workspace);
+ static gboolean xfw_window_wayland_is_in_viewport(XfwWindow *window, XfwWorkspace *workspace);
+ 
+@@ -262,6 +263,7 @@ xfw_window_wayland_class_init(XfwWindowWaylandClass *klass) {
+     window_class->set_shaded = xfw_window_wayland_set_shaded;
+     window_class->set_above = xfw_window_wayland_set_above;
+     window_class->set_below = xfw_window_wayland_set_below;
++    window_class->set_highlighted = xfw_window_wayland_set_highlighted;
+     window_class->is_on_workspace = xfw_window_wayland_is_on_workspace;
+     window_class->is_in_viewport = xfw_window_wayland_is_in_viewport;
+ 
+@@ -758,6 +760,30 @@ xfw_window_wayland_set_below(XfwWindow *window, gboolean is_below, GError **erro
+     }
+ }
+ 
++static gboolean
++xfw_window_wayland_set_highlighted(XfwWindow *window, gboolean is_highlighted, GError **error) {
++    XfwWindowWayland *wwindow = XFW_WINDOW_WAYLAND(window);
++    GList *seats;
++
++    if (wwindow->priv->xfce_handle == NULL) {
++        g_set_error_literal(error, XFW_ERROR, XFW_ERROR_UNSUPPORTED, "Window highlighting is not supported on your compositor");
++        return FALSE;
++    }
++
++    if (!is_highlighted) {
++        xfce_foreign_toplevel_handle_v1_unhighlight(wwindow->priv->xfce_handle);
++        return TRUE;
++    }
++
++    seats = xfw_screen_get_seats(_xfw_window_get_screen(window));
++    if (seats == NULL) {
++        g_set_error_literal(error, XFW_ERROR, XFW_ERROR_INTERNAL, "Cannot highlight window as we do not have a wl_seat");
++        return FALSE;
++    }
++    xfce_foreign_toplevel_handle_v1_highlight(wwindow->priv->xfce_handle, _xfw_seat_wayland_get_wl_seat(XFW_SEAT_WAYLAND(seats->data)));
++    return TRUE;
++}
++
+ static gboolean
+ xfw_window_wayland_is_on_workspace(XfwWindow *window, XfwWorkspace *workspace) {
+     return xfw_window_wayland_get_workspace(window) == workspace;
+diff --git a/libxfce4windowing/xfw-window.c b/libxfce4windowing/xfw-window.c
+index 91baa56..1e34cfc 100644
+--- a/libxfce4windowing/xfw-window.c
++++ b/libxfce4windowing/xfw-window.c
+@@ -883,6 +883,18 @@ xfw_window_is_in_viewport(XfwWindow *window, XfwWorkspace *workspace) {
+     return (*klass->is_in_viewport)(window, workspace);
+ }
+ 
++gboolean
++xfw_window_set_highlighted(XfwWindow *window, gboolean is_highlighted, GError **error) {
++    XfwWindowClass *klass;
++    g_return_val_if_fail(XFW_IS_WINDOW(window), FALSE);
++    klass = XFW_WINDOW_GET_CLASS(window);
++    if (klass->set_highlighted == NULL) {
++        g_set_error_literal(error, XFW_ERROR, XFW_ERROR_UNSUPPORTED, "Window highlighting is not supported");
++        return FALSE;
++    }
++    return (*klass->set_highlighted)(window, is_highlighted, error);
++}
++
+ XfwScreen *
+ _xfw_window_get_screen(XfwWindow *window) {
+     return XFW_WINDOW_GET_PRIVATE(window)->screen;
+diff --git a/libxfce4windowing/xfw-window.h b/libxfce4windowing/xfw-window.h
+index af4cd35..7d4a60e 100644
+--- a/libxfce4windowing/xfw-window.h
++++ b/libxfce4windowing/xfw-window.h
+@@ -180,6 +180,7 @@ gboolean xfw_window_set_pinned(XfwWindow *window, gboolean is_pinned, GError **e
+ gboolean xfw_window_set_shaded(XfwWindow *window, gboolean is_shaded, GError **error);
+ gboolean xfw_window_set_above(XfwWindow *window, gboolean is_above, GError **error);
+ gboolean xfw_window_set_below(XfwWindow *window, gboolean is_below, GError **error);
++gboolean xfw_window_set_highlighted(XfwWindow *window, gboolean is_highlighted, GError **error);
+ 
+ gboolean xfw_window_is_active(XfwWindow *window);
+ gboolean xfw_window_is_minimized(XfwWindow *window);
