@@ -3,10 +3,9 @@ supports the Xfce toplevel protocol (xfwm-wayland). Hovering a button asks
 the compositor to outline the window. Needs libxfce4windowing 4.21, or its 4.20 window-highlight.patch.
 
 diff --git a/plugins/tasklist/tasklist-widget.c b/plugins/tasklist/tasklist-widget.c
-index b0aa1bb..9897830 100644
 --- a/plugins/tasklist/tasklist-widget.c
 +++ b/plugins/tasklist/tasklist-widget.c
-@@ -244,6 +244,7 @@ struct _XfceTasklist
+@@ -253,6 +253,7 @@ struct _XfceTasklist
  #ifdef ENABLE_X11
    /* wireframe window */
    Window wireframe_window;
@@ -14,16 +13,16 @@ index b0aa1bb..9897830 100644
  #endif
  
    /* gtk style properties */
-@@ -869,7 +870,7 @@ xfce_tasklist_set_property (GObject *object,
+@@ -881,7 +882,7 @@ xfce_tasklist_set_property (GObject *object,
        break;
  
      case PROP_SHOW_WIREFRAMES:
 -      xfce_tasklist_set_show_wireframes (tasklist, WINDOWING_IS_X11 () && g_value_get_boolean (value));
-+      xfce_tasklist_set_show_wireframes (tasklist, WINDOWING_HAS_WINDOW_WORKSPACE () && g_value_get_boolean (value));
++      xfce_tasklist_set_show_wireframes (tasklist, tasklist->window_workspace_available && g_value_get_boolean (value));
        break;
  
      case PROP_SHOW_HANDLE:
-@@ -2449,6 +2450,12 @@ xfce_tasklist_wireframe_hide (XfceTasklist *tasklist)
+@@ -2466,6 +2467,12 @@ xfce_tasklist_wireframe_hide (XfceTasklist *tasklist)
  
    panel_return_if_fail (XFCE_IS_TASKLIST (tasklist));
  
@@ -36,7 +35,7 @@ index b0aa1bb..9897830 100644
    if (tasklist->wireframe_window != 0)
      {
        /* unmap the window */
-@@ -2466,11 +2473,12 @@ xfce_tasklist_wireframe_destroy (XfceTasklist *tasklist)
+@@ -2483,11 +2490,12 @@ xfce_tasklist_wireframe_destroy (XfceTasklist *tasklist)
  
    panel_return_if_fail (XFCE_IS_TASKLIST (tasklist));
  
@@ -50,7 +49,7 @@ index b0aa1bb..9897830 100644
        XDestroyWindow (GDK_DISPLAY_XDISPLAY (dpy), tasklist->wireframe_window);
  
        tasklist->wireframe_window = 0;
-@@ -2499,6 +2507,14 @@ xfce_tasklist_wireframe_update (XfceTasklist *tasklist,
+@@ -2516,6 +2524,14 @@ xfce_tasklist_wireframe_update (XfceTasklist *tasklist,
    panel_return_if_fail (tasklist->show_wireframes);
    panel_return_if_fail (XFW_IS_WINDOW (child->window));
  
@@ -66,23 +65,27 @@ index b0aa1bb..9897830 100644
    dpy = GDK_DISPLAY_XDISPLAY (gdpy);
  
 diff --git a/plugins/tasklist/tasklist.c b/plugins/tasklist/tasklist.c
-index 164d6bd..f4e7db7 100644
 --- a/plugins/tasklist/tasklist.c
 +++ b/plugins/tasklist/tasklist.c
-@@ -268,15 +268,10 @@ tasklist_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
+@@ -255,16 +255,12 @@ tasklist_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
    TASKLIST_DIALOG_BIND ("window-scrolling", "active")
    TASKLIST_DIALOG_BIND ("middle-click", "active")
  
 -  if (!WINDOWING_IS_X11 ())
-+  if (!WINDOWING_HAS_WINDOW_WORKSPACE ())
++  if (!xfce_tasklist_get_window_workspace_available (XFCE_TASKLIST (plugin->tasklist)))
      {
 -      /* not functional in x11, so avoid confusion */
+-      if (!xfce_tasklist_get_window_workspace_available (XFCE_TASKLIST (plugin->tasklist)))
+-        {
+-          object = gtk_builder_get_object (builder, "include-all-workspaces");
+-          gtk_widget_hide (GTK_WIDGET (object));
+-          object = gtk_builder_get_object (builder, "switch-workspace-on-unminimize");
+-          gtk_widget_hide (GTK_WIDGET (object));
+-        }
++      object = gtk_builder_get_object (builder, "include-all-workspaces");
++      gtk_widget_hide (GTK_WIDGET (object));
++      object = gtk_builder_get_object (builder, "switch-workspace-on-unminimize");
++      gtk_widget_hide (GTK_WIDGET (object));
        object = gtk_builder_get_object (builder, "show-wireframes");
        gtk_widget_hide (GTK_WIDGET (object));
--    }
--
--  if (!WINDOWING_HAS_WINDOW_WORKSPACE ())
--    {
-       object = gtk_builder_get_object (builder, "include-all-workspaces");
-       gtk_widget_hide (GTK_WIDGET (object));
-       object = gtk_builder_get_object (builder, "switch-workspace-on-unminimize");
+     }

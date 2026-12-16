@@ -13,10 +13,10 @@ button.
 
 X11 is unchanged.
 
+diff --git a/libxfce4panel/xfce-panel-plugin.c b/libxfce4panel/xfce-panel-plugin.c
 --- a/libxfce4panel/xfce-panel-plugin.c
 +++ b/libxfce4panel/xfce-panel-plugin.c
-@@ -91,6 +91,12 @@
- xfce_panel_plugin_button_press_event (GtkWidget *widget,
+@@ -92,4 +92,10 @@ xfce_panel_plugin_button_press_event (GtkWidget *widget,
                                        GdkEventButton *event);
  static void
 +xfce_panel_plugin_popup_menu_at_point (XfcePanelPlugin *plugin,
@@ -27,9 +27,7 @@ X11 is unchanged.
 +static void
  xfce_panel_plugin_menu_move (XfcePanelPlugin *plugin);
  static void
- xfce_panel_plugin_menu_remove (XfcePanelPlugin *plugin);
-@@ -1068,8 +1074,18 @@
-         {
+@@ -1069,6 +1075,16 @@ xfce_panel_plugin_button_press_event (GtkWidget *widget,
            /* on Wayland the menu might be covered by external plugins when they are
             * usable, i.e. if layer-shell is supported, so pop up it at widget */
 +          GdkWindow *window = gtk_widget_get_window (widget), *w;
@@ -47,14 +45,15 @@ X11 is unchanged.
 +          xfce_panel_plugin_popup_menu_at_point (plugin, menu, widget, w != NULL ? &point : NULL, (GdkEvent *) event);
          }
        else
-         gtk_menu_popup_at_pointer (menu, (GdkEvent *) event);
-@@ -2828,17 +2844,32 @@
-                               GtkWidget *widget,
+@@ -2846,14 +2862,29 @@ xfce_panel_plugin_popup_menu (XfcePanelPlugin *plugin,
                                const GdkEvent *trigger_event)
  {
-+  g_return_if_fail (XFCE_IS_PANEL_PLUGIN (plugin));
-+  g_return_if_fail (GTK_IS_MENU (menu));
-+
+-  GdkGravity widget_anchor, menu_anchor;
+-  gboolean popup_at_widget = TRUE;
+-
+   g_return_if_fail (XFCE_IS_PANEL_PLUGIN (plugin));
+   g_return_if_fail (GTK_IS_MENU (menu));
+ 
 +  xfce_panel_plugin_popup_menu_at_point (plugin, menu, widget, NULL, trigger_event);
 +}
 +
@@ -67,15 +66,11 @@ X11 is unchanged.
 +                                       const GdkPoint *point,
 +                                       const GdkEvent *trigger_event)
 +{
-   GdkGravity widget_anchor, menu_anchor;
-   gboolean popup_at_widget = TRUE;
++  GdkGravity widget_anchor, menu_anchor;
++  gboolean popup_at_widget = TRUE;
 +  GtkArrowType arrow = GTK_ARROW_NONE;
 +  GdkRectangle rect;
-   guint id;
- 
--  g_return_if_fail (XFCE_IS_PANEL_PLUGIN (plugin));
--  g_return_if_fail (GTK_IS_MENU (menu));
--
++
    /* check if conditions are met to pop up menu at widget */
    if (widget != NULL)
      {
@@ -84,32 +79,30 @@ X11 is unchanged.
 +      switch (arrow)
          {
          case GTK_ARROW_DOWN:
-           widget_anchor = GDK_GRAVITY_SOUTH_WEST;
-@@ -2880,7 +2911,26 @@
-   g_object_set_data (G_OBJECT (menu), "menu-reposition-id", GUINT_TO_POINTER (id));
+@@ -2912,5 +2943,25 @@ xfce_panel_plugin_popup_menu (XfcePanelPlugin *plugin,
+           g_object_set_data (G_OBJECT (menu), "menu-reposition-id", GUINT_TO_POINTER (id));
  
-   /* pop up the menu */
--  if (popup_at_widget)
-+  if (popup_at_widget && point != NULL)
-+    {
-+      gtk_widget_get_allocation (widget, &rect);
-+      if (gtk_widget_get_has_window (widget))
-+        rect.x = rect.y = 0;
+-          gtk_menu_popup_at_widget (menu, widget, widget_anchor, menu_anchor, trigger_event);
++          if (point != NULL)
++            {
++              gtk_widget_get_allocation (widget, &rect);
++              if (gtk_widget_get_has_window (widget))
++                rect.x = rect.y = 0;
 +
-+      if (arrow == GTK_ARROW_DOWN || arrow == GTK_ARROW_UP)
-+        {
-+          rect.x = CLAMP (point->x, rect.x, rect.x + MAX (rect.width, 1) - 1);
-+          rect.width = 1;
-+        }
-+      else
-+        {
-+          rect.y = CLAMP (point->y, rect.y, rect.y + MAX (rect.height, 1) - 1);
-+          rect.height = 1;
-+        }
++              if (arrow == GTK_ARROW_DOWN || arrow == GTK_ARROW_UP)
++                {
++                  rect.x = CLAMP (point->x, rect.x, rect.x + MAX (rect.width, 1) - 1);
++                  rect.width = 1;
++                }
++              else
++                {
++                  rect.y = CLAMP (point->y, rect.y, rect.y + MAX (rect.height, 1) - 1);
++                  rect.height = 1;
++                }
 +
-+      gtk_menu_popup_at_rect (menu, gtk_widget_get_window (widget), &rect, widget_anchor, menu_anchor, trigger_event);
-+    }
-+  else if (popup_at_widget)
-     gtk_menu_popup_at_widget (menu, widget, widget_anchor, menu_anchor, trigger_event);
-   else
-     gtk_menu_popup_at_pointer (menu, trigger_event);
++              gtk_menu_popup_at_rect (menu, gtk_widget_get_window (widget), &rect, widget_anchor, menu_anchor, trigger_event);
++            }
++          else
++            gtk_menu_popup_at_widget (menu, widget, widget_anchor, menu_anchor, trigger_event);
+         }
+     }

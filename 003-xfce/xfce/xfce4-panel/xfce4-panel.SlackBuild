@@ -30,9 +30,15 @@ grep -q "define DEFAULT_POPDOWN_DELAY (10)" panel/panel-window.c
 grep -q "define DEFAULT_POPDOWN_SPEED (10)" panel/panel-window.c
 grep -q "define DEFAULT_POPUP_DELAY (10)" panel/panel-window.c
 
-for i in $CWD/*.patch $CWD/${VERSION%.*}/*.patch; do
+for i in $CWD/*.patch; do
 	patch -p1 < "$i"
 done
+
+if [ -d $CWD/${VERSION%.*} ]; then
+	for i in $CWD/${VERSION%.*}/*.patch; do
+		patch -p1 < "$i"
+	done
+fi
 
 mkdir meson-build && cd meson-build
 CFLAGS="$GCC_CFLAGS" \

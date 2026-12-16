@@ -21,9 +21,9 @@ wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 tar xf $TARBALL
 cd $PRGNAM-$VERSION
 
-if [ -f exo/exo-icon-view.c ]; then
-	patch -p1 < $CWD/drag-hit-test.patch
-fi
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
 
 AR=gcc-ar \
 NM=gcc-nm \

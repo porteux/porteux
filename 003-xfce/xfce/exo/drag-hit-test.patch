@@ -29,13 +29,12 @@ index 25ec2ac..ce381d7 100644
  static void
  exo_icon_view_init (ExoIconView *icon_view)
  {
-@@ -1252,6 +1270,9 @@ exo_icon_view_init (ExoIconView *icon_view)
-                                GTK_STYLE_CLASS_VIEW);
- 
-   icon_view->priv = exo_icon_view_get_instance_private (icon_view);
-+
+@@ -1257,6 +1275,8 @@ exo_icon_view_init (ExoIconView *icon_view)
+   icon_view->priv->pressed_button = -1;
+   icon_view->priv->press_start_x = -1;
+   icon_view->priv->press_start_y = -1;
 +  g_object_set_data (G_OBJECT (icon_view), I_("gtk-drag-source-hit-test"),
 +                     (gpointer) exo_icon_view_drag_source_hit_test);
-   icon_view->priv->items = NULL;
-   icon_view->priv->selection_mode = GTK_SELECTION_SINGLE;
-   icon_view->priv->pressed_button = -1;
+   icon_view->priv->text_column = -1;
+   icon_view->priv->markup_column = -1;
+   icon_view->priv->pixbuf_column = -1;

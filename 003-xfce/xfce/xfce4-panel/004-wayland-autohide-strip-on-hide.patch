@@ -15,10 +15,10 @@ slide-out runs on a timer and hides the panel anyway.
 
 X11 is unchanged.
 
+diff --git a/panel/panel-window.c b/panel/panel-window.c
 --- a/panel/panel-window.c
 +++ b/panel/panel-window.c
-@@ -1666,6 +1666,56 @@
- 
+@@ -1670,4 +1670,58 @@ panel_window_get_preferred_height_for_width (GtkWidget *widget,
  
  
 +static void
@@ -65,17 +65,19 @@ X11 is unchanged.
 +    gtk_window_resize (GTK_WINDOW (window->autohide_window), *w, *h);
 +
 +  panel_window_size_allocate_set_xy (window, *w, *h, x, y);
++
++  /* on wayland it should be moved before being shown, to avoid protocol error
++   * on X11/xfwm4, it should be moved after, so it is taken into account */
 +  panel_window_move (window, GTK_WINDOW (window->autohide_window), *x, *y);
 +  gtk_widget_show (window->autohide_window);
++  panel_window_move (window, GTK_WINDOW (window->autohide_window), *x, *y);
 +}
 +
 +
 +
  static void
  panel_window_size_allocate (GtkWidget *widget,
-                             GtkAllocation *alloc)
-@@ -1690,50 +1740,16 @@
-           /* may be false on wayland where gtk_widget_queue_resize() does not
+@@ -1694,52 +1748,14 @@ panel_window_size_allocate (GtkWidget *widget,
             * always trigger size_allocate() */
            && gtk_widget_get_visible (window->autohide_window))
 -        return;
@@ -121,18 +123,20 @@ X11 is unchanged.
 -        gtk_widget_set_size_request (window->autohide_window, w, h);
 -      else
 -        gtk_window_resize (GTK_WINDOW (window->autohide_window), w, h);
+-
+-      panel_window_size_allocate_set_xy (window, w, h, &x, &y);
 +      /* window is invisible */
 +      window->alloc.x = window->alloc.y = OFFSCREEN;
  
--      panel_window_size_allocate_set_xy (window, w, h, &x, &y);
+-      /* on wayland it should be moved before being shown, to avoid protocol error
+-       * on X11/xfwm4, it should be moved after, so it is taken into account */
 -      panel_window_move (window, GTK_WINDOW (window->autohide_window), x, y);
 -      gtk_widget_show (window->autohide_window);
+-      panel_window_move (window, GTK_WINDOW (window->autohide_window), x, y);
 +      panel_window_autohide_strip_show (window, &x, &y, &w, &h);
  
        /* slide out the panel window with popdown_speed, but ignore panels that are floating, i.e. not
-          attached to a GdkScreen border (i.e. including panels which are on a monitor border, but
-@@ -3494,7 +3510,24 @@
- 
+@@ -3518,5 +3534,22 @@ panel_window_autohide_ease_out (gpointer data)
    /* may be true on wayland where gtk_widget_queue_resize() does not always trigger size_allocate() */
    if (window->popdown_progress == -G_MAXINT)
 -    window->popdown_progress = IS_HORIZONTAL (window) ? window->alloc.height : window->alloc.width;
@@ -156,4 +160,3 @@ X11 is unchanged.
 +    }
  
    if (IS_HORIZONTAL (window))
-     {

@@ -4,150 +4,18 @@ workspace). Offered only when the compositor provides
 xfwm_window_geometry_v1 (see libxfce4windowing's xfwm-window-geometry.patch);
 elsewhere the option stays insensitive as before.
 
+diff --git a/plugins/pager/meson.build b/plugins/pager/meson.build
 --- a/plugins/pager/meson.build
 +++ b/plugins/pager/meson.build
-@@ -3,6 +3,8 @@ plugin_sources = [
-   'pager.h',
+@@ -4,4 +4,6 @@ plugin_sources = [
    'pager-buttons.c',
    'pager-buttons.h',
 +  'pager-miniatures.c',
 +  'pager-miniatures.h',
  ]
  
- plugin_install_subdir = 'xfce4' / 'panel' / 'plugins'
---- a/plugins/pager/pager.c
-+++ b/plugins/pager/pager.c
-@@ -20,2 +20,3 @@
- #include "pager-buttons.h"
-+#include "pager-miniatures.h"
- #include "pager.h"
-@@ -37,6 +38,12 @@
- 
- #define WORKSPACE_SETTINGS_COMMAND "xfwm4-workspace-settings"
- 
-+#ifdef ENABLE_WAYLAND
-+#define PAGER_HAS_MINIATURES() (WINDOWING_IS_X11 () || (WINDOWING_IS_WAYLAND () && gdk_wayland_display_query_registry (gdk_display_get_default (), "xfwm_window_geometry_manager_v1")))
-+#else
-+#define PAGER_HAS_MINIATURES() WINDOWING_IS_X11 ()
-+#endif
-+
- 
- 
- static void
-@@ -306,7 +313,7 @@ pager_plugin_set_property (GObject *obje
-       break;
- 
-     case PROP_MINIATURE_VIEW:
--      plugin->miniature_view = g_value_get_boolean (value) && WINDOWING_IS_X11 ();
-+      plugin->miniature_view = g_value_get_boolean (value) && PAGER_HAS_MINIATURES ();
-       if (plugin->xfw_screen != NULL)
-         pager_plugin_screen_layout_changed (plugin, NULL);
-       break;
-@@ -326,10 +333,13 @@ pager_plugin_set_property (GObject *obje
-           /* set n_rows for master plugin and consequently workspace layout:
-            * this is delayed in both cases */
- #ifdef ENABLE_X11
--          if (plugin->miniature_view)
-+          if (plugin->miniature_view && WINDOWING_IS_X11 ())
-             wnck_pager_set_n_rows (WNCK_PAGER (plugin->pager), plugin->rows);
-           else
- #endif
-+          if (plugin->miniature_view)
-+            pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
-+          else
-             pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
- 
-           /* set n_rows for other plugins: this will queue a pager re-creation */
-@@ -563,6 +573,7 @@ pager_plugin_drag_end_event (GtkWidget *
-   panel_return_if_fail (PAGER_IS_PLUGIN (plugin));
-   xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), FALSE);
- }
-+#endif
- 
- 
- 
-@@ -575,6 +586,9 @@ pager_plugin_set_ratio (PagerPlugin *plu
- 
-   g_signal_handlers_disconnect_by_func (plugin->xfw_screen, pager_plugin_set_ratio, plugin);
- 
-+  plugin->ratio = (gfloat) panel_screen_get_width (screen)
-+                  / (gfloat) panel_screen_get_height (screen);
-+
-   workspace = panel_utils_get_active_workspace_for_monitor (plugin->xfw_screen, monitor);
-   if (workspace == NULL)
-     {
-@@ -585,8 +599,6 @@ pager_plugin_set_ratio (PagerPlugin *plu
-       return;
-     }
- 
--  plugin->ratio = (gfloat) panel_screen_get_width (screen)
--                  / (gfloat) panel_screen_get_height (screen);
-   if (xfw_workspace_get_state (workspace) & XFW_WORKSPACE_STATE_VIRTUAL)
-     {
-       GdkRectangle *rect = xfw_workspace_get_geometry (workspace);
-@@ -594,7 +606,6 @@ pager_plugin_set_ratio (PagerPlugin *plu
-       plugin->ratio *= rect->width / (panel_screen_get_width (screen) * scale_factor);
-     }
- }
--#endif
- 
- 
- 
-@@ -661,11 +672,12 @@ pager_plugin_screen_layout_changed (Page
-   orientation = (mode != XFCE_PANEL_PLUGIN_MODE_VERTICAL) ? GTK_ORIENTATION_HORIZONTAL
-                                                           : GTK_ORIENTATION_VERTICAL;
- 
--#ifdef ENABLE_X11
-   if (plugin->miniature_view)
--    {
--      pager_plugin_set_ratio (plugin);
-+    pager_plugin_set_ratio (plugin);
- 
-+#ifdef ENABLE_X11
-+  if (plugin->miniature_view && WINDOWING_IS_X11 ())
-+    {
- #if WNCK_CHECK_VERSION(43, 0, 0)
-       /* using a handle allows in particular the pager not to be affected by a possible
-        * change of default wnck icon size in other plugins */
-@@ -690,6 +702,14 @@ pager_plugin_screen_layout_changed (Page
-     }
-   else
- #endif
-+  if (plugin->miniature_view)
-+    {
-+      plugin->pager = pager_miniatures_new (plugin->xfw_screen);
-+      pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
-+      pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
-+      gtk_container_add (GTK_CONTAINER (plugin), plugin->pager);
-+    }
-+  else
-     {
-       plugin->pager = pager_buttons_new (plugin->xfw_screen);
-       pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
-@@ -840,10 +860,13 @@ pager_plugin_mode_changed (XfcePanelPlug
-                                                           : GTK_ORIENTATION_VERTICAL;
- 
- #ifdef ENABLE_X11
--  if (plugin->miniature_view)
-+  if (plugin->miniature_view && WINDOWING_IS_X11 ())
-     wnck_pager_set_orientation (WNCK_PAGER (plugin->pager), orientation);
-   else
- #endif
-+  if (plugin->miniature_view)
-+    pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
-+  else
-     pager_buttons_set_orientation (PAGER_BUTTONS (plugin->pager), orientation);
- }
- 
-@@ -945,7 +968,7 @@ pager_plugin_configure_plugin (XfcePanel
-   g_object_bind_property (G_OBJECT (plugin), "miniature-view",
-                           G_OBJECT (object), "active",
-                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
--  gtk_widget_set_sensitive (GTK_WIDGET (object), WINDOWING_IS_X11 ());
-+  gtk_widget_set_sensitive (GTK_WIDGET (object), PAGER_HAS_MINIATURES ());
- 
-   object = gtk_builder_get_object (builder, "rows");
-   panel_return_if_fail (GTK_IS_ADJUSTMENT (object));
+diff --git a/plugins/pager/pager-miniatures.c b/plugins/pager/pager-miniatures.c
+new file mode 100644
 --- /dev/null
 +++ b/plugins/pager/pager-miniatures.c
 @@ -0,0 +1,811 @@
@@ -962,6 +830,8 @@ elsewhere the option stays insensitive as before.
 +  pager->rows = rows;
 +  gtk_widget_queue_resize (GTK_WIDGET (pager));
 +}
+diff --git a/plugins/pager/pager-miniatures.h b/plugins/pager/pager-miniatures.h
+new file mode 100644
 --- /dev/null
 +++ b/plugins/pager/pager-miniatures.h
 @@ -0,0 +1,41 @@
@@ -1006,3 +876,116 @@ elsewhere the option stays insensitive as before.
 +G_END_DECLS
 +
 +#endif
+diff --git a/plugins/pager/pager.c b/plugins/pager/pager.c
+--- a/plugins/pager/pager.c
++++ b/plugins/pager/pager.c
+@@ -19,4 +19,5 @@
+ 
+ #include "pager-buttons.h"
++#include "pager-miniatures.h"
+ #include "pager.h"
+ 
+@@ -35,5 +36,4 @@
+ 
+ 
+-
+ #define WORKSPACE_SETTINGS_COMMAND "xfwm4-workspace-settings"
+ 
+@@ -43,4 +43,9 @@
+ #define WINDOWING_HAS_WINDOW_WORKSPACE() WINDOWING_IS_X11 ()
+ #endif
++#ifdef ENABLE_WAYLAND
++#define PAGER_HAS_MINIATURES() (WINDOWING_IS_X11 () || (WINDOWING_IS_WAYLAND () && gdk_wayland_display_query_registry (gdk_display_get_default (), "xfwm_window_geometry_manager_v1")))
++#else
++#define PAGER_HAS_MINIATURES() WINDOWING_IS_X11 ()
++#endif
+ 
+ 
+@@ -309,5 +314,5 @@ pager_plugin_set_property (GObject *object,
+ 
+     case PROP_MINIATURE_VIEW:
+-      plugin->miniature_view = g_value_get_boolean (value) && WINDOWING_IS_X11 ();
++      plugin->miniature_view = g_value_get_boolean (value) && PAGER_HAS_MINIATURES ();
+       if (plugin->xfw_screen != NULL)
+         pager_plugin_screen_layout_changed (plugin, NULL);
+@@ -329,8 +334,11 @@ pager_plugin_set_property (GObject *object,
+            * this is delayed in both cases */
+ #ifdef ENABLE_X11
+-          if (plugin->miniature_view)
++          if (plugin->miniature_view && WINDOWING_IS_X11 ())
+             wnck_pager_set_n_rows (WNCK_PAGER (plugin->pager), plugin->rows);
+           else
+ #endif
++          if (plugin->miniature_view)
++            pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
++          else
+             pager_buttons_set_n_rows (PAGER_BUTTONS (plugin->pager), plugin->rows);
+ 
+@@ -566,4 +574,5 @@ pager_plugin_drag_end_event (GtkWidget *widget,
+   xfce_panel_plugin_block_autohide (XFCE_PANEL_PLUGIN (plugin), FALSE);
+ }
++#endif
+ 
+ 
+@@ -578,4 +587,7 @@ pager_plugin_set_ratio (PagerPlugin *plugin)
+   g_signal_handlers_disconnect_by_func (plugin->xfw_screen, pager_plugin_set_ratio, plugin);
+ 
++  plugin->ratio = (gfloat) panel_screen_get_width (screen)
++                  / (gfloat) panel_screen_get_height (screen);
++
+   workspace = panel_utils_get_active_workspace_for_monitor (plugin->xfw_screen, monitor);
+   if (workspace == NULL)
+@@ -588,6 +600,4 @@ pager_plugin_set_ratio (PagerPlugin *plugin)
+     }
+ 
+-  plugin->ratio = (gfloat) panel_screen_get_width (screen)
+-                  / (gfloat) panel_screen_get_height (screen);
+   if (xfw_workspace_get_state (workspace) & XFW_WORKSPACE_STATE_VIRTUAL)
+     {
+@@ -597,5 +607,4 @@ pager_plugin_set_ratio (PagerPlugin *plugin)
+     }
+ }
+-#endif
+ 
+ 
+@@ -665,5 +674,5 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
+ 
+ #ifdef ENABLE_X11
+-  if (plugin->miniature_view)
++  if (plugin->miniature_view && WINDOWING_IS_X11 ())
+     {
+       pager_plugin_set_ratio (plugin);
+@@ -689,4 +698,13 @@ pager_plugin_screen_layout_changed (PagerPlugin *plugin,
+   else
+ #endif
++  if (plugin->miniature_view)
++    {
++      pager_plugin_set_ratio (plugin);
++      plugin->pager = pager_miniatures_new (plugin->xfw_screen);
++      pager_miniatures_set_n_rows (PAGER_MINIATURES (plugin->pager), plugin->rows);
++      pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
++      gtk_container_add (GTK_CONTAINER (plugin), plugin->pager);
++    }
++  else
+     {
+       plugin->pager = pager_buttons_new (plugin->xfw_screen);
+@@ -838,8 +856,11 @@ pager_plugin_mode_changed (XfcePanelPlugin *panel_plugin,
+ 
+ #ifdef ENABLE_X11
+-  if (plugin->miniature_view)
++  if (plugin->miniature_view && WINDOWING_IS_X11 ())
+     wnck_pager_set_orientation (WNCK_PAGER (plugin->pager), orientation);
+   else
+ #endif
++  if (plugin->miniature_view)
++    pager_miniatures_set_orientation (PAGER_MINIATURES (plugin->pager), orientation);
++  else
+     pager_buttons_set_orientation (PAGER_BUTTONS (plugin->pager), orientation);
+ }
+@@ -944,5 +965,5 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
+                           G_OBJECT (object), "active",
+                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+-  gtk_widget_set_sensitive (GTK_WIDGET (object), WINDOWING_IS_X11 ());
++  gtk_widget_set_sensitive (GTK_WIDGET (object), PAGER_HAS_MINIATURES ());
+ 
+   object = gtk_builder_get_object (builder, "rows");
