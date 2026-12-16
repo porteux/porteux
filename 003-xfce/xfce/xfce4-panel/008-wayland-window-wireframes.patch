@@ -1,6 +1,6 @@
 Window Buttons on Wayland: bring back "Show wireframes" when the compositor
 supports the Xfce toplevel protocol (xfwm-wayland). Hovering a button asks
-the compositor to outline the window. Needs libxfce4windowing window-highlight.patch.
+the compositor to outline the window. Needs libxfce4windowing 4.21, or its 4.20 window-highlight.patch.
 
 diff --git a/plugins/tasklist/tasklist-widget.c b/plugins/tasklist/tasklist-widget.c
 index b0aa1bb..9897830 100644
@@ -29,7 +29,7 @@ index b0aa1bb..9897830 100644
  
 +  if (tasklist->highlighted_window != NULL)
 +    {
-+      xfw_window_set_highlighted (tasklist->highlighted_window, FALSE, NULL);
++      xfw_window_set_highlighted (tasklist->highlighted_window, NULL, FALSE, NULL);
 +      g_clear_object (&tasklist->highlighted_window);
 +    }
 +
@@ -57,7 +57,7 @@ index b0aa1bb..9897830 100644
 +  if (!WINDOWING_IS_X11 ())
 +    {
 +      if (tasklist->highlighted_window != child->window
-+          && xfw_window_set_highlighted (child->window, TRUE, NULL))
++          && xfw_window_set_highlighted (child->window, NULL, TRUE, NULL))
 +        g_set_object (&tasklist->highlighted_window, child->window);
 +      return;
 +    }
