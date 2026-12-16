@@ -23,9 +23,15 @@ cd $PRGNAM-$VERSION
 
 sed -i "s|subdir('docs'|#subdir('docs'|g" meson.build
 
-for i in $CWD/*.patch $CWD/${VERSION%.*}/*.patch; do
+for i in $CWD/*.patch; do
 	patch -p1 < "$i"
 done
+
+if [ -d $CWD/${VERSION%.*} ]; then
+	for i in $CWD/${VERSION%.*}/*.patch; do
+		patch -p1 < "$i"
+	done
+fi
 
 mkdir meson-build && cd meson-build
 CFLAGS="$GCC_CFLAGS" \

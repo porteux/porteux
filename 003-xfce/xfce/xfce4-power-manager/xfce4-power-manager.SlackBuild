@@ -21,9 +21,11 @@ wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 tar xf $TARBALL
 cd $PRGNAM-$VERSION
 
-for i in $CWD/${VERSION%.*}/*.patch; do
-	patch -p1 < "$i"
-done
+if [ -d $CWD/${VERSION%.*} ]; then
+	for i in $CWD/${VERSION%.*}/*.patch; do
+		patch -p1 < "$i"
+	done
+fi
 
 if [ -f meson.build ]; then
 	mkdir meson-build && cd meson-build

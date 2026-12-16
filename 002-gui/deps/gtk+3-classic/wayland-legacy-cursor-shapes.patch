@@ -1,0 +1,40 @@
+Wayland: send legacy cursor names (watch, left_ptr, xterm, hand2...) through
+cursor-shape-v1 so the compositor animates them, e.g. the busy cursor no
+longer freezes while the app is busy.
+
+--- a/gdk/wayland/gdkdevice-wayland.c	2026-03-23 03:24:49.000000000 +0100
++++ b/gdk/wayland/gdkdevice-wayland.c	2026-12-17 00:13:16.505508881 +0100
+@@ -451,6 +451,33 @@
+   { "zoom-in", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_IN, 1 },
+   { "zoom-out", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT, 1 },
+   { "all-scroll", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL, 1 },
++  { "left_ptr", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT, 1 },
++  { "arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT, 1 },
++  { "top_left_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT, 1 },
++  { "question_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_HELP, 1 },
++  { "hand", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER, 1 },
++  { "hand1", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER, 1 },
++  { "hand2", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER, 1 },
++  { "left_ptr_watch", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_PROGRESS, 1 },
++  { "watch", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_WAIT, 1 },
++  { "cross", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR, 1 },
++  { "xterm", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT, 1 },
++  { "fleur", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE, 1 },
++  { "crossed_circle", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED, 1 },
++  { "top_side", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE, 1 },
++  { "bottom_side", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE, 1 },
++  { "left_side", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE, 1 },
++  { "right_side", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE, 1 },
++  { "top_left_corner", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE, 1 },
++  { "top_right_corner", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE, 1 },
++  { "bottom_left_corner", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE, 1 },
++  { "bottom_right_corner", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE, 1 },
++  { "sb_h_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE, 1 },
++  { "sb_v_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE, 1 },
++  { "h_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE, 1 },
++  { "v_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE, 1 },
++  { "fd_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE, 1 },
++  { "bd_double_arrow", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE, 1 },
+   /* the following a v2 additions, with a fallback for v1 */
+   { "dnd-ask", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DND_ASK, 2 },
+   { "dnd-ask", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CONTEXT_MENU, 1 },
