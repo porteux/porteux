@@ -95,6 +95,7 @@ for package in \
 	imlib2 \
 	libostree \
 	libei \
+	xwayland \
 	wlroots \
 	libfyaml \
 	libxmlb \

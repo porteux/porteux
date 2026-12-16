@@ -1,0 +1,51 @@
+#!/bin/bash
+
+PRGNAM=xwayland
+
+CWD=$(dirname "$0")
+TMP=$MODULE_PATH/$PRGNAM
+PKG=$TMP/package-$PRGNAM
+
+set -e
+
+[ -e $TMP ] && rm -rf $TMP
+mkdir -p $TMP $PKG
+cd $TMP
+
+VERSION=$(curl -s https://gitlab.freedesktop.org/xorg/xserver/-/tags?format=atom | grep -oPm 40 '(?<= <title>)[^<]+' | grep -P '^xwayland-\d+\.\d+\.\d+$' | rev | cut -d "-" -f 1 | rev | sort -Vr | head -1)
+wget https://gitlab.freedesktop.org/xorg/xserver/-/archive/${PRGNAM}-${VERSION}/xserver-${PRGNAM}-${VERSION}.tar.gz
+
+tar xf xserver-$PRGNAM-$VERSION.tar.?z*
+cd xserver-$PRGNAM-$VERSION
+
+DEF_FONTPATH="/usr/share/fonts/misc,/usr/share/fonts/local,/usr/share/fonts/TTF,/usr/share/fonts/OTF,/usr/share/fonts/Type1,/usr/share/fonts/CID,/usr/share/fonts/75dpi/:unscaled,/usr/share/fonts/100dpi/:unscaled,/usr/share/fonts/75dpi,/usr/share/fonts/100dpi,/usr/share/fonts/cyrillic"
+
+mkdir meson-build && cd meson-build
+CFLAGS="$GCC_CFLAGS" \
+meson setup \
+	--prefix=/usr \
+	--libdir=/usr/lib${SYSTEM_BITS} \
+	--libexecdir=/usr/libexec \
+	--sysconfdir=/etc \
+	--localstatedir=/var \
+	--buildtype=release \
+	-Dstrip=true \
+	-Ddocs=false \
+	-Ddevel-docs=false \
+	-Ddocs-pdf=false \
+	-Dxvfb=false \
+	-Dlibdecor=true \
+	-Ddefault_font_path="${DEF_FONTPATH}" \
+	-Dxkb_dir=/usr/share/X11/xkb \
+	-Dxkb_output_dir=/var/lib/xkb
+
+DESTDIR=$PKG ninja -j${NUMBER_THREADS} install
+
+rm -f $PKG/usr/lib${SYSTEM_BITS}/xorg/protocol.txt
+rm -f $PKG/usr/share/man/man1/Xserver.1
+
+mkdir -p $PKG/install
+cat $CWD/slack-desc > $PKG/install/slack-desc
+
+cd $PKG
+makepkg ${MAKEPKG_FLAGS} $MODULE_PATH/packages/$PRGNAM-$VERSION-$ARCH-1_porteux.txz

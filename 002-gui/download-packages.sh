@@ -56,7 +56,7 @@ download_package "libcanberra" & # required by pipewire
 download_package "libcddb" &
 download_package "libcdio" &
 download_package "libcdio-paranoia" &
-download_package "libdecor" & # required by xorg-server-xwayland
+download_package "libdecor" & # required by xwayland
 download_package "libdeflate" & # required by libtiff
 wait_for_downloads
 download_package "libdisplay-info" & # required by some DEs and mpv to have vaapi
@@ -197,7 +197,6 @@ download_package "xkeyboard-config" &
 download_package "xkill" &
 download_package "xmessage" &
 download_package "xmodmap" &
-download_package "xorg-server-xwayland" & # required by labwc
 wait_for_downloads
 download_package "xprop" &
 download_package "xrandr" &
