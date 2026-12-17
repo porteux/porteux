@@ -102,6 +102,8 @@ for package in \
 	appstream \
 	intel-gmmlib \
 	librsvg \
+	openbox \
+	wireplumber \
 ; do
 bash $SCRIPT_PATH/deps/${package}/${package}.SlackBuild || exit 1
 installpkg $MODULE_PATH/packages/${package}-[0-9]*.txz || exit 1
@@ -119,10 +121,8 @@ for package in \
 	intel-vaapi-driver \
 	labwc \
 	libjxl \
-	openbox \
 	pamixer \
 	webp-pixbuf-loader \
-	wireplumber \
 	wl-clipboard \
 	wlr-randr \
 	xdg-desktop-portal \
