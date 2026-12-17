@@ -15,7 +15,7 @@ mkdir -p $TMP $PKG
 cd $TMP
 
 VERSION=$(curl -s https://gitlab.gnome.org/GNOME/gtk/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep ^3\. | sort -Vr | head -1)
-wget https://gitlab.gnome.org/GNOME/gtk/-/archive/${VERSION}/gtk-${VERSION}.tar.gz
+wget https://gitlab.gnome.org/GNOME/gtk/-/archive/${VERSION}/gtk-${VERSION}.tar.gz && gzip -t gtk-${VERSION}.tar.gz 2>/dev/null || wget https://github.com/GNOME/gtk/archive/refs/tags/${VERSION}.tar.gz -O gtk-${VERSION}.tar.gz
 
 tar xf gtk-$VERSION.tar.?z*
 cd gtk-$VERSION
