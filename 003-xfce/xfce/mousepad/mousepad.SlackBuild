@@ -24,6 +24,10 @@ cd $PRGNAM-$VERSION
 sed -i "s/g_warning\ (\"Failed\ to\ open\ plugin\ directory\ '%s':\ %s\",//g" mousepad/mousepad-application.c
 sed -i 's/MOUSEPAD_PLUGIN_DIRECTORY,\ error->message);/;/g' mousepad/mousepad-application.c
 
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
+
 mkdir meson-build && cd meson-build
 CFLAGS="$GCC_CFLAGS" \
 meson setup \

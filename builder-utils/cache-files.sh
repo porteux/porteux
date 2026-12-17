@@ -26,6 +26,9 @@ prepare_files_for_cache() {
 	# copy gdkpixbuf files to build /usr/lib$SYSTEM_BITS/gdk-pixbuf-2.0/2.10.0/loaders.cache
 	mkdir -p "$PORTEUX_BUILDER_PATH/caches/gdk-pixbuf-2.0/2.10.0/loaders"
 	cp "$MODULE_PATH"/packages/usr/lib"$SYSTEM_BITS"/gdk-pixbuf-2.0/2.10.0/loaders/*.so "$PORTEUX_BUILDER_PATH/caches/gdk-pixbuf-2.0/2.10.0/loaders" > /dev/null 2>&1
+
+	mkdir -p "$PORTEUX_BUILDER_PATH/caches/gio/modules"
+	cp "$MODULE_PATH"/packages/usr/lib"$SYSTEM_BITS"/gio/modules/*.so "$PORTEUX_BUILDER_PATH/caches/gio/modules" > /dev/null 2>&1
 }
 
 generate_caches_de() {
@@ -61,5 +64,11 @@ generate_caches() {
 		mkdir -p "$MODULE_PATH/packages/usr/lib$SYSTEM_BITS/gdk-pixbuf-2.0/2.10.0"
 		gdk-pixbuf-query-loaders "$PORTEUX_BUILDER_PATH"/caches/gdk-pixbuf-2.0/2.10.0/loaders/*.so > "$MODULE_PATH/packages/usr/lib$SYSTEM_BITS/gdk-pixbuf-2.0/2.10.0/loaders.cache"
 		sed -i "s|$PORTEUX_BUILDER_PATH/caches|/usr/lib$SYSTEM_BITS|g" "$MODULE_PATH/packages/usr/lib$SYSTEM_BITS/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+	fi
+
+	if [ -n "$(ls -A "$PORTEUX_BUILDER_PATH/caches/gio/modules" 2>/dev/null)" ]; then
+		mkdir -p "$MODULE_PATH/packages/usr/lib$SYSTEM_BITS/gio/modules"
+		gio-querymodules "$PORTEUX_BUILDER_PATH/caches/gio/modules"
+		cp "$PORTEUX_BUILDER_PATH/caches/gio/modules/giomodule.cache" "$MODULE_PATH/packages/usr/lib$SYSTEM_BITS/gio/modules/"
 	fi
 }
