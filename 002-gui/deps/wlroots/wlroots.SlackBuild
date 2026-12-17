@@ -32,6 +32,7 @@ meson setup \
 	--prefix=/usr \
 	--sysconfdir=/etc \
 	-Dstrip=true \
+	-Dwerror=false \
 	-Dexamples=false \
 	-Drenderers=gles2,vulkan \
 	-Dxwayland=enabled
