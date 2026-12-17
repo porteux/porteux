@@ -57,7 +57,6 @@ download_package "gd" &
 wait_for_downloads
 download_package "gdbm" &
 download_package "gettext" &
-download_package "glib2" &
 download_package "glibc-zoneinfo" &
 download_package "gnupg" &
 download_package "gnutls" &

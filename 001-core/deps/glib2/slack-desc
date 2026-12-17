@@ -1,0 +1,12 @@
+    |-----handy-ruler------------------------------------------------------|
+glib2: glib2 (library of C routines)
+glib2:
+glib2: GLib is the low-level core library that forms the basis for projects
+glib2: such as GTK+ and GNOME. It provides data structure handling for C,
+glib2: portability wrappers, and interfaces for such runtime functionality as
+glib2: an event loop, threads, dynamic loading, and an object system.
+glib2:
+glib2: Homepage: https://www.gtk.org
+glib2:
+glib2:
+glib2:

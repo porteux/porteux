@@ -25,7 +25,6 @@ bash $SCRIPT_PATH/download-packages.sh || exit 1
 
 ### critical libraries that need to be in sync with slackware repo before building
 
-installpkg $MODULE_PATH/packages/glib2*.txz || exit 1
 installpkg $MODULE_PATH/packages/icu4c*.txz || exit 1
 installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1
 installpkg $MODULE_PATH/packages/lua*.txz || exit 1
@@ -39,6 +38,7 @@ rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
 for package in \
 	glibc \
 	zlib-ng \
+	glib2 \
 	zstd \
 	squashfs-tools \
 	duktape \
