@@ -1,0 +1,18 @@
+Show the files of a folder as soon as it is listed instead of 25 ms later.
+The batching timer is meant for file change events; a finished listing is
+already one batch.
+
+--- a/thunar/thunar-folder.c	2026-12-17 15:50:31.028507696 +0100
++++ b/thunar/thunar-folder.c	2026-12-17 15:50:31.035357872 +0100
+@@ -847,6 +847,11 @@
+       folder->loaded = TRUE;
+       g_object_notify (G_OBJECT (folder), "loading");
+     }
++  else if (folder->files_update_timeout_source_id != 0)
++    {
++      g_source_remove (folder->files_update_timeout_source_id);
++      _thunar_folder_files_update_timeout (folder);
++    }
+ }
+ 
+ 
