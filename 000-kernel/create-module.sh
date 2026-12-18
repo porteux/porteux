@@ -27,11 +27,11 @@ if [ "${AFDO:-yes}" != "yes" ] && [ "${AFDO:-yes}" != "no" ] && [ "${AFDO:-yes}"
 	echo "AFDO must be yes, no or train." && exit 1
 fi
 
-if [ ${AFDO:-yes} = "train" ] && [ ${CLANG:-no} != "yes" ]; then
-	echo "AFDO=train needs CLANG=yes." && exit 1
+if [ ${AFDO:-yes} = "train" ] && [ ${GCC:-no} = "yes" ]; then
+	echo "AFDO=train can't be used with GCC=yes." && exit 1
 fi
 
-if [ ${CLANG:-no} = "yes" ] && [ ${AFDO:-yes} = "yes" ] && [ -f ${SCRIPT_PATH}/kernel.afdo.version ]; then
+if [ ${GCC:-no} != "yes" ] && [ ${AFDO:-yes} = "yes" ] && [ -f ${SCRIPT_PATH}/kernel.afdo.version ]; then
 	afdo_trained_version=$(cut -d. -f1,2 ${SCRIPT_PATH}/kernel.afdo.version)
 	if [ "$afdo_trained_version" != "${KERNEL_MAJOR_VERSION}.${KERNEL_MINOR_VERSION}" ]; then
 		echo "Warning: kernel.afdo was trained on kernel ${afdo_trained_version}. Retrain it with AFDO=train and fdo-train.sh."
@@ -56,7 +56,7 @@ fi
 
 ### set compiler and linker
 
-if [ ${CLANG:-no} = "yes" ]; then
+if [ ${GCC:-no} != "yes" ]; then
 	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1; }
 	rm $MODULE_PATH/packages/libxml2*.txz > /dev/null 2>&1
 	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/llvm*.txz || exit 1; }
@@ -154,12 +154,12 @@ mv ${MODULE_PATH}/packages/${current_package}*.txz ${PORTEUX_BUILDER_PATH}/05-de
 
 cd $MODULE_PATH/linux-${KERNEL_VERSION} || exit 1
 
-if [ ${CLANG:-no} != "yes" ]; then
+if [ ${GCC:-no} = "yes" ]; then
 	echo "Patching dead code elimination support..."
 	patch -N -p1 < ${SCRIPT_PATH}/0001-dead-code-elimination.patch > /dev/null 2>&1 || { echo "Failed to apply dead code elimination patch."; exit 1; }
 fi
 
-if [ ${CLANG:-no} = "yes" ]; then
+if [ ${GCC:-no} != "yes" ]; then
 	echo "Patching AutoFDO for full LTO..."
 	patch -N -p1 < ${SCRIPT_PATH}/0007-autofdo-full-lto.patch > /dev/null 2>&1 || { echo "Failed to apply AutoFDO full LTO patch."; exit 1; }
 fi
@@ -176,6 +176,9 @@ patch -N -p1 < ${SCRIPT_PATH}/0003-mm-count-GPU-pool-pages-in-MemAvailable.patch
 
 echo "Patching lockless page cache reads..."
 patch -N -p1 < ${SCRIPT_PATH}/0006-mm-read-the-page-cache-without-folio-references.patch > /dev/null 2>&1 || { echo "Failed to apply lockless page cache reads patch."; exit 1; }
+
+echo "Patching ntfs writeback data loss under memory pressure..."
+patch -N -p1 < ${SCRIPT_PATH}/0008-ntfs-retry-writeback-cluster-allocation-on-ENOMEM.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs writeback patch."; exit 1; }
 
 echo "Patching missing firmware..."
 # fixed in 7.2.x but let's keep the fix for compatibility with old kernels just in case
@@ -206,7 +209,7 @@ sed -i "s|le32_encode_bits(cmd->src, RTW89_H2C_CMD_OFLD_W0_SRC)|le32_encode_bits
 echo "Building vmlinuz (this may take a while)..."
 sed -i "s|select DEBUG_KERNEL||g" init/Kconfig # this allows CONFIG_DEBUG_KERNEL to be disabled
 make olddefconfig > /dev/null 2>&1 || { echo "Failed to update kernel config."; exit 1; }
-if [ ${CLANG:-no} = "yes" ]; then
+if [ ${GCC:-no} != "yes" ]; then
 	scripts/config -d LTO_NONE -d LTO_CLANG_THIN -e LTO_CLANG_FULL
 	if [ ${AFDO:-yes} = "train" ]; then
 		scripts/config -e AUTOFDO_CLANG -d RANDOMIZE_BASE

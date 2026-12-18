@@ -17,15 +17,16 @@ LLVM=$TOOLS/llvm
 DL=$CACHE/downloads
 WORK=$CACHE/work
 LOG=$CACHE/train.log
+RECORD=/var/tmp/fdo-record
 MODULE_PATH=$DL
 
 source "$BUILDER_UTILS_PATH/slackware-repository.sh"
 source "$BUILDER_UTILS_PATH/latest-from-github.sh"
 
-for command in git wget curl unzip ffmpeg python3 nm strings make gcc whisper-cli librewolf mpv; do
+for command in git wget curl unzip ffmpeg python3 nm strings make gcc whisper-cli librewolf mpv mkfs.ext4 mkfs.btrfs mkfs.xfs mkntfs; do
 	command -v "$command" > /dev/null || { echo "Missing $command. Install it and run again."; exit 1; }
 done
-[ -f "$VMLINUX" ] || { echo "Missing $VMLINUX. Build and boot the training kernel first: CLANG=yes AFDO=train ./create-module.sh"; exit 1; }
+[ -f "$VMLINUX" ] || { echo "Missing $VMLINUX. Build and boot the training kernel first: AFDO=train ./create-module.sh"; exit 1; }
 strings "$VMLINUX" | grep -qxF "$(uname -v)" || { echo "The running kernel is not the training kernel built with AFDO=train."; exit 1; }
 IFS='.-' read -r kernel_major kernel_minor _ <<< "$KERNEL_VERSION"
 [[ "$(uname -r)" == "$kernel_major.$kernel_minor."* ]] || { echo "The running kernel is $(uname -r), but the source is linux-$KERNEL_VERSION. Pass the kernel version: $0 <version>"; exit 1; }
@@ -80,7 +81,7 @@ rm -f /tmp/fdo-lbrtest.data /tmp/fdo-lbrtest.log
 if [ ! -x "$LLVM/usr/bin/clang" ]; then
 	echo "Downloading LLVM..."
 	generate_repository_urls
-	download_package "llvm"
+	download_package "llvm" > /dev/null
 	rm -fr "$LLVM" && mkdir -p "$LLVM"
 	ROOT="$LLVM" installpkg "$DL"/packages/llvm-[0-9]*.txz > /dev/null && rm -f "$DL"/packages/llvm-[0-9]*.txz || exit 1
 	[ -x "$LLVM/usr/bin/clang" ] && [ -x "$LLVM/usr/bin/ld.lld" ] || { echo "LLVM unpack failed."; exit 1; }
@@ -139,13 +140,13 @@ if [ ! -x "$TOOLS/wmbench/tools/usagebench" ]; then
 fi
 chown -R "$desktop_user" "$TOOLS/wmbench" 2> /dev/null
 
-if [ ! -f "$TOOLS/speedometer/index.html" ]; then
+if ! grep -q fdo-error "$TOOLS/speedometer/index.html" 2> /dev/null; then
 	echo "Downloading Speedometer 3.1..."
 	rm -fr "$TOOLS/speedometer"
 	git clone -q --depth 1 -b release/3.1 https://github.com/WebKit/Speedometer "$TOOLS/speedometer" || { echo "Speedometer download failed."; exit 1; }
 	rm -fr "$TOOLS/speedometer/.git"
-	sed -i 's|<script src="resources/main.mjs" type="module"></script>|&\n        <script type="module">\n            const client = globalThis.benchmarkClient;\n            const finish = client.didFinishLastIteration.bind(client);\n            client.didFinishLastIteration = (metrics) => { finish(metrics); fetch("/fdo-done"); };\n            const fail = client.handleError.bind(client);\n            client.handleError = (error) => { fail(error); fetch("/fdo-done"); };\n        </script>|' "$TOOLS/speedometer/index.html"
-	grep -q fdo-done "$TOOLS/speedometer/index.html" || { rm -fr "$TOOLS/speedometer"; echo "Failed to add the end hook to Speedometer."; exit 1; }
+	sed -i 's|<script src="resources/main.mjs" type="module"></script>|&\n        <script type="module">\n            const client = globalThis.benchmarkClient;\n            const finish = client.didFinishLastIteration.bind(client);\n            client.didFinishLastIteration = (metrics) => { finish(metrics); fetch("/fdo-done"); };\n            const fail = client.handleError.bind(client);\n            client.handleError = (error) => { fail(error); fetch("/fdo-error?" + encodeURIComponent(error)); };\n        </script>|' "$TOOLS/speedometer/index.html"
+	grep -q fdo-error "$TOOLS/speedometer/index.html" || { rm -fr "$TOOLS/speedometer"; echo "Failed to add the end hook to Speedometer."; exit 1; }
 	chmod -R a+rX "$TOOLS/speedometer"
 fi
 
@@ -156,16 +157,28 @@ if [ ! -f "$DL/bbb-1080p60.mp4" ]; then
 	chmod a+r "$DL/bbb-1080p60.mp4"
 fi
 
+if [ ! -x "$TOOLS/xonotic/xonotic-linux64-sdl" ]; then
+	echo "Downloading Xonotic..."
+	rm -fr "$TOOLS/xonotic" "$DL/xonotic.zip" "$DL/xonotic"
+	for url in https://dl.xonotic.org/xonotic-0.8.6.zip https://xonotic.antzucaro.com/xonotic-0.8.6.zip https://download.evil-ant-colony.org/xonotic/xonotic-0.8.6.zip https://ocv.xonotic.au/downloads/xonotic-0.8.6.zip; do
+		wget -q -O "$DL/xonotic.zip" "$url" && echo "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d  $DL/xonotic.zip" | sha256sum -c --status && break
+		rm -f "$DL/xonotic.zip"
+	done
+	[ -f "$DL/xonotic.zip" ] || { echo "Xonotic download failed."; exit 1; }
+	unzip -o -q "$DL/xonotic.zip" -d "$DL/xonotic" && mv "$DL/xonotic/Xonotic" "$TOOLS/xonotic" && rm -fr "$DL/xonotic.zip" "$DL/xonotic" || exit 1
+fi
+chown -R "$desktop_user" "$TOOLS/xonotic" 2> /dev/null
+
 browser_profile=$(su -s /bin/bash "$desktop_user" -c "mktemp -d /tmp/fdo-librewolf.XXXXXX")
 [ -d "$browser_profile" ] || { echo "Failed to create a browser profile."; exit 1; }
 su -s /bin/bash "$desktop_user" -c "printf '%s\n' 'user_pref(\"privacy.resistFingerprinting\", false);' 'user_pref(\"privacy.fingerprintingProtection\", false);' 'user_pref(\"privacy.reduceTimerPrecision\", false);' 'user_pref(\"browser.shell.checkDefaultBrowser\", false);' 'user_pref(\"browser.aboutwelcome.enabled\", false);' 'user_pref(\"app.update.enabled\", false);' > '$browser_profile/user.js'"
 
-echo "Recording. This takes about 30 minutes. Don't use the PC meanwhile."
+echo "Recording. This takes about 25 minutes. Don't use the PC meanwhile."
 : > "$LOG"
-rm -f "$CACHE/perf.data"
-"$TOOLS/perf" record -e "$event" -b -a -N -c 166667 -o "$CACHE/perf.data" > "$CACHE/perf-record.log" 2>&1 &
+rm -fr "$RECORD" "$CACHE/perf.data" "$CACHE/perf.script" && mkdir -p "$RECORD" || exit 1
+"$TOOLS/perf" record -e "$event" -b -a -N -c 166667 -o "$RECORD/perf.data" > "$CACHE/perf-record.log" 2>&1 &
 perf_pid=$!
-trap 'kill -INT "$perf_pid" 2> /dev/null; kill "$http_pid" 2> /dev/null; pkill -u "$desktop_user" -f -- "--profile $browser_profile"; rm -fr "$browser_profile" "$WORK" /tmp/fdo-kbuild /var/tmp/fdo-files' EXIT
+trap 'kill -INT "$perf_pid" 2> /dev/null; kill "$http_pid" 2> /dev/null; pkill -u "$desktop_user" -f -- "--profile $browser_profile"; umount /var/tmp/fdo-fs/mnt 2> /dev/null; rm -fr "$browser_profile" "$WORK" /tmp/fdo-kbuild /tmp/fdo-files /var/tmp/fdo-files /var/tmp/fdo-fs "$RECORD"' EXIT
 declare -A failed_steps
 sleep 2
 kill -0 "$perf_pid" 2> /dev/null || { tail -20 "$CACHE/perf-record.log"; echo "perf failed to start."; exit 1; }
@@ -215,23 +228,40 @@ tar xf "$kernel_tarball" -C /tmp/fdo-kbuild || failed_steps[kernel-builds]=1
 ) >> "$LOG" 2>&1 || failed_steps[kernel-builds]=1
 rm -fr /tmp/fdo-kbuild
 
-echo "[$(date +%T)] disk file work" | tee -a "$LOG"
-rm -fr "$WORK/files" && mkdir -p "$WORK/files"
-sync && echo 3 > /proc/sys/vm/drop_caches
-tar xf "$kernel_tarball" -C "$WORK/files" || failed_steps[disk-files]=1
-sync && echo 3 > /proc/sys/vm/drop_caches
-cp -a "$WORK"/files/linux-* "$WORK/files/copy" || failed_steps[disk-files]=1
-sync && echo 3 > /proc/sys/vm/drop_caches
-grep -r -c -I spin_lock "$WORK/files/copy" > /dev/null || failed_steps[disk-files]=1
-find "$WORK/files" -name '*.c' -size +10k > /dev/null || failed_steps[disk-files]=1
-rm -fr "$WORK/files"
-sync
-rm -fr /var/tmp/fdo-files && mkdir -p /var/tmp/fdo-files
-tar xf "$kernel_tarball" -C /var/tmp/fdo-files || failed_steps[disk-files]=1
-grep -r -c -I spin_lock /var/tmp/fdo-files > /dev/null || failed_steps[disk-files]=1
-find /var/tmp/fdo-files -name '*.c' -size +10k > /dev/null || failed_steps[disk-files]=1
-rm -fr /var/tmp/fdo-files
-sync
+rm -fr /var/tmp/fdo-fs && mkdir -p /var/tmp/fdo-fs/mnt
+for fs in ntfs ext4 btrfs xfs aufs tmpfs; do
+	echo "[$(date +%T)] file work on $fs" | tee -a "$LOG"
+	case $fs in
+		aufs) files=/tmp/fdo-files ;;
+		tmpfs) files=/var/tmp/fdo-files ;;
+		*)
+			files=/var/tmp/fdo-fs/mnt/files
+			truncate -s 6G /var/tmp/fdo-fs/image || { failed_steps[files-$fs]=1; continue; }
+			case $fs in
+				ntfs) mkntfs -q -F -f /var/tmp/fdo-fs/image ;;
+				ext4) mkfs.ext4 -q -F /var/tmp/fdo-fs/image ;;
+				btrfs) mkfs.btrfs -q -f /var/tmp/fdo-fs/image ;;
+				xfs) mkfs.xfs -q -f /var/tmp/fdo-fs/image ;;
+			esac >> "$LOG" 2>&1 || { rm -f /var/tmp/fdo-fs/image; failed_steps[files-$fs]=1; continue; }
+			mount -t $fs -o loop /var/tmp/fdo-fs/image /var/tmp/fdo-fs/mnt >> "$LOG" 2>&1 || { rm -f /var/tmp/fdo-fs/image; failed_steps[files-$fs]=1; continue; }
+			;;
+	esac
+	rm -fr "$files" && mkdir -p "$files"
+	sync && echo 3 > /proc/sys/vm/drop_caches
+	tar xf "$kernel_tarball" -C "$files" || failed_steps[files-$fs]=1
+	sync && echo 3 > /proc/sys/vm/drop_caches
+	cp -a "$files"/linux-* "$files/copy" || failed_steps[files-$fs]=1
+	sync && echo 3 > /proc/sys/vm/drop_caches
+	grep -r -c -I spin_lock "$files/copy" > /dev/null || failed_steps[files-$fs]=1
+	find "$files" -name '*.c' -size +10k > /dev/null || failed_steps[files-$fs]=1
+	rm -fr "$files"
+	sync
+	if [ "$fs" != aufs ] && [ "$fs" != tmpfs ]; then
+		umount /var/tmp/fdo-fs/mnt || failed_steps[files-$fs]=1
+		rm -f /var/tmp/fdo-fs/image
+	fi
+done
+rm -fr /var/tmp/fdo-fs
 
 echo "[$(date +%T)] network download" | tee -a "$LOG"
 for v in 6.12 6.6 6.1; do
@@ -254,25 +284,35 @@ http_pid=$!
 su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && exec librewolf --no-remote --profile '$browser_profile' 'http://127.0.0.1:8642/index.html?iterationCount=5&startAutomatically'" >> "$LOG" 2>&1 &
 browser_pid=$!
 for i in $(seq 1 900); do
-	grep -aq fdo-done "$CACHE/http.log" && break
+	grep -aqE "fdo-(done|error)" "$CACHE/http.log" && break
 	kill -0 "$browser_pid" 2> /dev/null || break
 	sleep 1
 done
-grep -aq fdo-done "$CACHE/http.log" || { echo "  Speedometer did not finish" | tee -a "$LOG"; failed_steps[speedometer]=1; }
+grep -aq fdo-error "$CACHE/http.log" && { echo "  Speedometer failed: $(grep -ao 'fdo-error[^ ]*' "$CACHE/http.log" | head -n1)" | tee -a "$LOG"; failed_steps[speedometer]=1; }
+grep -aqE "fdo-(done|error)" "$CACHE/http.log" || { echo "  Speedometer did not finish" | tee -a "$LOG"; failed_steps[speedometer]=1; }
 pkill -u "$desktop_user" -f -- "--profile $browser_profile"
 sleep 2
 kill "$http_pid" 2> /dev/null
 rm -fr "$browser_profile"
 
-echo "[$(date +%T)] mpv" | tee -a "$LOG"
-su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && mpv --no-config --hwdec=auto --fs --length=60 --volume=0 --really-quiet '$DL/bbb-1080p60.mp4'" >> "$LOG" 2>&1 || failed_steps[mpv]=1
+echo "[$(date +%T)] mpv (hardware decoding)" | tee -a "$LOG"
+su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && mpv --no-config --hwdec=auto --fs --length=60 --volume=0 --really-quiet '$DL/bbb-1080p60.mp4'" >> "$LOG" 2>&1 || failed_steps[mpv-hw]=1
+
+echo "[$(date +%T)] mpv (CPU decoding)" | tee -a "$LOG"
+su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && mpv --no-config --hwdec=no --fs --length=60 --volume=0 --really-quiet '$DL/bbb-1080p60.mp4'" >> "$LOG" 2>&1 || failed_steps[mpv-cpu]=1
+
+xonotic_args="-nohome -benchmark demos/the-big-keybench +r_glsl 1 +vid_desktopfullscreen 0 +cl_curl_enabled 0 +r_texture_dds_load 1 +cl_playerdetailreduction 0 +cl_allow_uid2name 0"
+echo "[$(date +%T)] xonotic 1080p low" | tee -a "$LOG"
+su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && cd '$TOOLS/xonotic' && timeout -k 10 60 ./xonotic-linux64-sdl $xonotic_args +vid_width 1920 +vid_height 1080 +exec effects-low.cfg" >> "$LOG" 2>&1 || [ $? -eq 124 ] || failed_steps[xonotic-1080p-low]=1
+echo "[$(date +%T)] xonotic 4k ultra" | tee -a "$LOG"
+su -s /bin/bash "$desktop_user" -c "source '$desktop_env' && cd '$TOOLS/xonotic' && timeout -k 10 60 ./xonotic-linux64-sdl $xonotic_args +vid_width 3840 +vid_height 2160 +exec effects-ultra.cfg" >> "$LOG" 2>&1 || [ $? -eq 124 ] || failed_steps[xonotic-4k-ultra]=1
 
 kill -0 "$perf_pid" 2> /dev/null || { tail -20 "$CACHE/perf-record.log"; echo "perf stopped before the end of the recording."; exit 1; }
 kill -INT "$perf_pid"
 wait "$perf_pid"
 perf_status=$?
 [ "$perf_status" -eq 0 ] || [ "$perf_status" -eq 130 ] || { tail -20 "$CACHE/perf-record.log"; echo "perf failed to save the recording."; exit 1; }
-trap - EXIT
+trap 'rm -fr "$RECORD"' EXIT
 rm -fr "$WORK"
 echo "[$(date +%T)] recording done" | tee -a "$LOG"
 
@@ -281,12 +321,12 @@ read -r text etext < <(nm "$VMLINUX" | awk '$3 == "_text" { t = $1 } $3 == "_ete
 [ -n "$text" ] && [ -n "$etext" ] || { echo "Can't find _text/_etext in $VMLINUX."; exit 1; }
 {
 	echo "PERF_RECORD_MMAP -1/0: [0x$text($(printf '0x%x' $(( 0x$etext - 0x$text )))) @ 0x$text]: x [kernel.kallsyms]_text"
-	"$TOOLS/perf" script -f -i "$CACHE/perf.data" -F ip,brstack 2> "$CACHE/perf-script.log"
-} > "$CACHE/perf.script" || { tail -20 "$CACHE/perf-script.log"; echo "perf failed to read the recording."; exit 1; }
-LD_LIBRARY_PATH=$LLVM/usr/lib64 "$LLVM/usr/bin/llvm-profgen" --kernel --binary="$VMLINUX" --perfscript="$CACHE/perf.script" -o "$CACHE/kernel.afdo" > "$CACHE/profgen.log" 2>&1 || { tail -20 "$CACHE/profgen.log"; exit 1; }
+	"$TOOLS/perf" script -f -i "$RECORD/perf.data" -F ip,brstack 2> "$CACHE/perf-script.log"
+} > "$RECORD/perf.script" || { tail -20 "$CACHE/perf-script.log"; echo "perf failed to read the recording."; exit 1; }
+LD_LIBRARY_PATH=$LLVM/usr/lib64 "$LLVM/usr/bin/llvm-profgen" --kernel --binary="$VMLINUX" --perfscript="$RECORD/perf.script" -o "$CACHE/kernel.afdo" > "$CACHE/profgen.log" 2>&1 || { tail -20 "$CACHE/profgen.log"; exit 1; }
 LD_LIBRARY_PATH=$LLVM/usr/lib64 "$LLVM/usr/bin/llvm-profdata" show --sample "$CACHE/kernel.afdo" > /dev/null 2>&1 || { echo "The new profile is not valid."; exit 1; }
 [ "$(stat -c %s "$CACHE/kernel.afdo")" -gt 100000 ] || { echo "The new profile is too small."; exit 1; }
-rm -f "$CACHE/perf.data" "$CACHE/perf.script"
+rm -fr "$RECORD"
 
 if [ ${#failed_steps[@]} -gt 0 ]; then
 	echo "These steps failed: ${!failed_steps[*]}. See $LOG."
@@ -297,4 +337,4 @@ fi
 cp "$CACHE/kernel.afdo" "$SCRIPT_PATH/kernel.afdo" || exit 1
 uname -r > "$SCRIPT_PATH/kernel.afdo.version"
 echo "Done. New profile: $SCRIPT_PATH/kernel.afdo (trained on $(uname -r))"
-echo "Next: boot any kernel and run CLANG=yes ./create-module.sh"
+echo "Next: run ./create-module.sh"
