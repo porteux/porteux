@@ -180,6 +180,9 @@ patch -N -p1 < ${SCRIPT_PATH}/0006-mm-read-the-page-cache-without-folio-referenc
 echo "Patching ntfs writeback data loss under memory pressure..."
 patch -N -p1 < ${SCRIPT_PATH}/0008-ntfs-retry-writeback-cluster-allocation-on-ENOMEM.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs writeback patch."; exit 1; }
 
+echo "Patching ntfs deletion of Win32 names without DOS name..."
+patch -N -p1 < ${SCRIPT_PATH}/0009-ntfs-delete-win32-names-without-dos-name.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs Win32 name deletion patch."; exit 1; }
+
 echo "Patching missing firmware..."
 # fixed in 7.2.x but let's keep the fix for compatibility with old kernels just in case
 if [ "$KERNEL_MAJOR_VERSION" -lt 7 ] || { [ "$KERNEL_MAJOR_VERSION" -eq 7 ] && [ "$KERNEL_MINOR_VERSION" -le 1 ]; }; then

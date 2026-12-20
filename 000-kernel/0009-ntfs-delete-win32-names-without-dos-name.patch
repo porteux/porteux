@@ -1,0 +1,44 @@
+Subject: [PATCH] ntfs: delete Win32 names that have no DOS name
+
+ntfs_delete() matches a Win32 name, then looks for its DOS name to
+remove it first. If the record has no DOS name, as with names some
+fsck tools create in lost+found, the search ends with -ENOENT and the
+file can't be deleted or renamed.
+
+When the DOS name is missing, search again and remove the Win32 name
+alone.
+---
+diff --git a/fs/ntfs/namei.c b/fs/ntfs/namei.c
+index b46fe44..12d156a 100644
+--- a/fs/ntfs/namei.c
++++ b/fs/ntfs/namei.c
+@@ -917,6 +917,7 @@ static int ntfs_delete(struct ntfs_inode *ni, struct ntfs_inode *dir_ni,
+ 	struct ntfs_attr_search_ctx *actx = NULL;
+ 	struct file_name_attr *fn = NULL;
+ 	bool looking_for_dos_name = false, looking_for_win32_name = false;
++	bool win32_without_dos = false;
+ 	bool case_sensitive_match = true;
+ 	bool link_count_zero = false;
+ 	int err = 0;
+@@ -994,7 +995,7 @@ search:
+ 		if (ntfs_names_are_equal(fn->file_name, fn->file_name_length,
+ 					name, name_len, case_sensitive,
+ 					ni->vol->upcase, ni->vol->upcase_len)) {
+-			if (fn->file_name_type == FILE_NAME_WIN32) {
++			if (fn->file_name_type == FILE_NAME_WIN32 && !win32_without_dos) {
+ 				looking_for_dos_name = true;
+ 				ntfs_attr_reinit_search_ctx(actx);
+ 				continue;
+@@ -1005,6 +1006,12 @@ search:
+ 		}
+ 	}
+ 	if (err) {
++		if (err == -ENOENT && looking_for_dos_name) {
++			looking_for_dos_name = false;
++			win32_without_dos = true;
++			ntfs_attr_reinit_search_ctx(actx);
++			goto search;
++		}
+ 		/*
+ 		 * If case sensitive search failed, then try once again
+ 		 * ignoring case.
