@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import contextlib
+import functools
 import glob
+import hashlib
 import io
 import json
 import os
@@ -9,15 +11,18 @@ import re
 import shlex
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
+import urllib.request
 
 FROZEN = getattr(sys, "frozen", False)
 APP_COMMAND = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
+APP_DIR = os.path.dirname(os.path.abspath(APP_COMMAND[-1]))
 MS_MOVE = 8192
 CLONE_NEWNS = 0x20000
 SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
@@ -25,7 +30,7 @@ SESSION_VARIABLES = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DI
 
 
 def elevate():
-    if os.geteuid() == 0 or sys.argv[1:] == ["--choose"] or not shutil.which("pkexec"):
+    if os.geteuid() == 0 or sys.argv[1:2] == ["--choose"] or not shutil.which("pkexec"):
         return
     if "XAUTHORITY" not in os.environ and os.path.isfile(os.path.expanduser("~/.Xauthority")):
         os.environ["XAUTHORITY"] = os.path.expanduser("~/.Xauthority")
@@ -183,7 +188,8 @@ import gi
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
 
 try:
     gi.require_version("GLibUnix", "2.0")
@@ -223,6 +229,12 @@ OLD_FILES = "porteux-old"
 OLD_BOOT_PATHS = ["boot", "EFI/BOOT", "porteux"]
 OLD_DATA_PATHS = ["porteux"]
 PORTEUX_BOOT_MARKERS = ["boot/porteux/porteux.cfg", "boot/syslinux/porteux.cfg"]
+RELEASES_URL = "https://api.github.com/repos/porteux/porteux/releases/latest"
+ISO_PATTERN = re.compile(r"porteux-([\d.]+)-current-([a-z]+)-.+-x86_64\.iso")
+SPIN_NAMES = {"cinnamon": "Cinnamon", "cosmic": "COSMIC", "gnome": "GNOME", "kde": "KDE", "lxde": "LXDE",
+              "lxqt": "LXQt", "mate": "MATE", "xfce": "Xfce"}
+CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
+            "/etc/ssl/cert.pem")
 
 FILESYSTEMS = [
     {
@@ -595,6 +607,50 @@ def plan_copy(source, layout):
     return items
 
 
+@functools.cache
+def https_context():
+    context = ssl.create_default_context()
+    cafile = next((f for f in CA_FILES if os.path.isfile(f)), None)
+    if cafile and not context.cert_store_stats()["x509_ca"]:
+        context.load_verify_locations(cafile)
+    return context
+
+
+def open_url(url, headers=None, timeout=30):
+    request = urllib.request.Request(url, headers={"User-Agent": "porteux-installer", **(headers or {})})
+    return urllib.request.urlopen(request, timeout=timeout, context=https_context())
+
+
+def fetch_spins():
+    with open_url(RELEASES_URL, {"Accept": "application/vnd.github+json"}, 15) as r:
+        release = json.load(r)
+    spins = []
+    for asset in release.get("assets", []):
+        match = ISO_PATTERN.fullmatch(asset["name"])
+        if match:
+            spins.append({"title": f"PorteuX {match[1]} {SPIN_NAMES.get(match[2], match[2].capitalize())}",
+                          "key": asset["name"], "desktop": match[2], "name": asset["name"], "url": asset["browser_download_url"],
+                          "size": asset["size"], "sha256": (asset.get("digest") or "").removeprefix("sha256:")})
+    return sorted(spins, key=lambda spin: spin["title"].lower())
+
+
+def iso_path(spin):
+    return os.path.join(APP_DIR, spin["name"])
+
+
+def downloaded_iso(spin):
+    path = iso_path(spin)
+    return path if not spin.get("broken") and os.path.isfile(path) and os.path.getsize(path) == spin["size"] else None
+
+
+def hash_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(MIB):
+            digest.update(chunk)
+    return digest
+
+
 def write_disk(disk, *chunks):
     with open(disk, "r+b") as dev:
         for offset, data in chunks:
@@ -623,8 +679,10 @@ class IsoMount:
         self.helper.wait()
 
 
-def choose_iso(parent=None):
+def choose_iso(parent=None, folder=None):
     dialog = Gtk.FileChooserDialog(title=tr("PorteuX ISO file"), parent=parent, action=Gtk.FileChooserAction.OPEN)
+    if folder:
+        dialog.set_current_folder(folder)
     dialog.add_buttons(tr("Cancel"), Gtk.ResponseType.CANCEL, tr("Open"), Gtk.ResponseType.OK)
     iso_filter = Gtk.FileFilter()
     iso_filter.set_name(tr("ISO images"))
@@ -657,8 +715,8 @@ def user_env(user):
             "extra_groups": os.getgrouplist(user.pw_name, user.pw_gid)}
 
 
-def choose_as_user(user):
-    r = subprocess.run([*APP_COMMAND, "--choose"], capture_output=True, text=True, **user_env(user))
+def choose_as_user(user, folder):
+    r = subprocess.run([*APP_COMMAND, "--choose", *([folder] if folder else [])], capture_output=True, text=True, **user_env(user))
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
@@ -703,7 +761,7 @@ class Installer(Gtk.Window):
     def __init__(self, initial_source):
         super().__init__(title=tr("PorteuX Installer"))
         self.set_border_width(16)
-        self.set_default_size(680, -1)
+        self.set_default_size(533, -1)
         self.source = None
         self.source_display = None
         self.iso_mount = None
@@ -721,12 +779,23 @@ class Installer(Gtk.Window):
         download.set_tooltip_text(tr("PorteuX ISO file downloaded"))
         box.pack_start(download, False, False, 0)
         row = Gtk.Box(spacing=6)
-        self.source_entry = Gtk.Entry(editable=False, hexpand=True)
-        iso_button = Gtk.Button(label=tr("Open…"))
-        iso_button.connect("clicked", self.on_choose_iso)
-        row.pack_start(self.source_entry, True, True, 0)
-        row.pack_start(iso_button, False, False, 0)
+        self.spins = None
+        self.local = None
+        self.iso_error = None
+        self.download_cancel = None
+        self.iso_combo = Gtk.ComboBoxText(hexpand=True)
+        cell = self.iso_combo.get_cells()[0]
+        cell.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+        self.iso_combo.set_cell_data_func(cell, lambda _layout, cell, model, it, *_: cell.set_property(
+            "sensitive", model[it][1] != "info"))
+        self.iso_combo.set_row_separator_func(lambda model, it, *_: model[it][1] == "separator")
+        self.iso_changed = self.iso_combo.connect("changed", self.on_iso_changed)
+        self.download_button = Gtk.Button(label=tr("Download"))
+        self.download_button.connect("clicked", self.on_download)
+        row.pack_start(self.iso_combo, True, True, 0)
+        row.pack_start(self.download_button, False, False, 0)
         box.pack_start(row, False, False, 0)
+        self.fill_iso_combo("info")
 
         destination = self.heading(tr("2. Destination"))
         destination.set_tooltip_text(tr("Storage unit where PorteuX will be installed"))
@@ -739,8 +808,14 @@ class Installer(Gtk.Window):
         refresh_button.connect("clicked", lambda *_: self.refresh_disks())
         row.pack_start(self.disk_combo, True, True, 0)
         row.pack_start(refresh_button, False, False, 0)
+        css = Gtk.CssProvider()
+        css.load_from_data(b"button { padding-left: 8px; padding-right: 8px; }")
+        buttons = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for button in (self.download_button, refresh_button):
+            button.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            buttons.add_widget(button)
         box.pack_start(row, False, False, 0)
-        self.controls = [iso_button, self.disk_combo, refresh_button]
+        self.controls = [self.iso_combo, refresh_button]
         self.drive_status = self.text("")
         self.drive_status.set_no_show_all(True)
         box.pack_start(self.drive_status, False, False, 0)
@@ -793,9 +868,13 @@ class Installer(Gtk.Window):
 
         self.quit_requested = False
         self.connect("delete-event", self.on_delete)
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        self.drag_dest_add_uri_targets()
+        self.connect("drag-data-received", self.on_drop)
         self.connect("destroy", self.on_destroy)
         self.update_state()
         GLib.idle_add(self.load_initial_source, initial_source)
+        threading.Thread(target=self.spins_thread, daemon=True).start()
 
     def on_delete(self, *_):
         if self.busy or self.analyzing:
@@ -814,10 +893,8 @@ class Installer(Gtk.Window):
         return False
 
     def load_initial_source(self, initial_source):
-        if initial_source and initial_source.lower().endswith(".iso"):
-            self.use_iso(initial_source)
-        elif initial_source:
-            self.set_source(initial_source, initial_source)
+        if initial_source:
+            self.open_local(initial_source)
         else:
             self.detect_source()
         if not self.source:
@@ -835,9 +912,8 @@ class Installer(Gtk.Window):
         return label
 
     def detect_source(self):
-        path = os.path.dirname(os.path.abspath(APP_COMMAND[-1]))
-        if not check_source(path)[1]:
-            self.set_source(path, iso_file_of(path) or path)
+        if not check_source(APP_DIR)[1]:
+            self.open_local(APP_DIR, iso_file_of(APP_DIR) or APP_DIR)
 
     def set_source(self, path, display, on_valid=None):
         layout, missing = check_source(path)
@@ -851,42 +927,203 @@ class Installer(Gtk.Window):
         self.source_display = display
         self.layout = layout
         self.items = plan_copy(self.source, layout)
-        self.source_entry.set_text(display)
         self.refresh_disks()
         return True
+
+    def close_iso(self):
+        if self.iso_mount:
+            self.iso_mount.close()
+            self.iso_mount = None
+
+    def clear_source(self):
+        if not self.source:
+            return
+        self.close_iso()
+        self.source = self.source_display = None
+        self.refresh_disks()
 
     def use_iso(self, path):
         try:
             iso = IsoMount(path)
         except OSError as e:
             self.message(Gtk.MessageType.ERROR, tr("Couldn't open the ISO"), str(e))
-            return
-        if not self.set_source(iso.path, path, lambda: self.iso_mount and self.iso_mount.close()):
+            return False
+        if not self.set_source(iso.path, path, self.close_iso):
             iso.close()
-            return
+            return False
         self.iso_mount = iso
+        return True
 
-    def on_choose_iso(self, _):
+    def fill_iso_combo(self, select):
+        with self.iso_combo.handler_block(self.iso_changed):
+            self.iso_combo.remove_all()
+            if self.local:
+                self.iso_combo.append("local", self.local[1])
+            for spin in self.spins or []:
+                self.iso_combo.append(spin["key"], spin["title"])
+            if not self.spins:
+                self.iso_combo.append("info", tr("Loading the ISO list…") if self.spins is None else
+                                      tr("Couldn't get the ISO list"))
+            self.iso_combo.append("separator", "")
+            self.iso_combo.append("open", tr("Open…"))
+            self.iso_combo.set_active_id(select)
+        self.iso_id = select
+
+    def load_source(self, path, display):
+        return self.use_iso(path) if os.path.isfile(path) else self.set_source(path, display, self.close_iso)
+
+    def open_local(self, path, display=None):
+        display = display or path
+        if self.load_source(path, display):
+            self.local = (path, display)
+            self.fill_iso_combo("local")
+            self.update_state()
+
+    def find_spin(self, key):
+        return next((spin for spin in self.spins or [] if spin["key"] == key), None)
+
+    def on_iso_changed(self, _):
+        key = self.iso_combo.get_active_id()
+        if key == "open":
+            with self.iso_combo.handler_block(self.iso_changed):
+                self.iso_combo.set_active_id(self.iso_id)
+            self.on_choose_iso()
+            return
+        self.iso_id = key
+        if key == "local":
+            if self.source_display != self.local[1] and not self.load_source(*self.local):
+                self.clear_source()
+        else:
+            spin = self.find_spin(key)
+            path = spin and downloaded_iso(spin)
+            if not path or (self.source_display != path and not self.use_iso(path)):
+                if path:
+                    spin["broken"] = True
+                self.clear_source()
+        self.update_state()
+
+    def on_choose_iso(self):
+        base = self.source_display or APP_DIR
+        folder = base if os.path.isdir(base) else os.path.dirname(base)
         user = session_user()
         if not user:
-            self.chosen(choose_iso(self))
+            self.chosen(choose_iso(self, folder))
             return
         self.busy = True
         self.update_state()
-        threading.Thread(target=self.choose_thread, args=(user,), daemon=True).start()
+        threading.Thread(target=self.choose_thread, args=(user, folder), daemon=True).start()
 
-    def choose_thread(self, user):
+    def choose_thread(self, user, folder):
         try:
-            GLib.idle_add(self.chosen, choose_as_user(user))
+            GLib.idle_add(self.chosen, choose_as_user(user, folder))
         except Exception:
-            GLib.idle_add(lambda: self.chosen(choose_iso(self)))
+            GLib.idle_add(lambda: self.chosen(choose_iso(self, folder)))
+
+    def on_drop(self, _widget, _context, _x, _y, data, _info, _time):
+        paths = [GLib.filename_from_uri(uri)[0] for uri in data.get_uris() if uri.startswith("file://")]
+        path = next((p for p in paths if p.lower().endswith(".iso")), None)
+        if path and not self.busy:
+            self.open_local(path)
 
     def chosen(self, path):
         self.busy = False
         if self.quit_if_requested():
             return
         if path:
-            self.use_iso(path)
+            self.open_local(path)
+        self.update_state()
+
+    def spins_thread(self):
+        try:
+            GLib.idle_add(self.spins_loaded, fetch_spins(), None)
+        except Exception as e:
+            GLib.idle_add(self.spins_loaded, [], str(e))
+
+    def spins_loaded(self, spins, error):
+        self.spins = spins
+        self.iso_error = error
+        if self.iso_id == "local" or not spins:
+            self.fill_iso_combo(self.iso_id)
+        else:
+            self.fill_iso_combo(next((s["key"] for s in spins if s["desktop"] == "xfce"), spins[0]["key"]))
+            self.on_iso_changed(None)
+        self.update_state()
+
+    def on_download(self, _):
+        if self.download_cancel:
+            self.download_cancel.set()
+            return
+        spin = self.find_spin(self.iso_id)
+        path = iso_path(spin)
+        self.download_cancel = threading.Event()
+        self.busy = True
+        self.download_button.set_label(tr("Cancel"))
+        self.update_state()
+        threading.Thread(target=self.download_thread, args=(spin, path, self.download_cancel), daemon=True).start()
+
+    def show_progress(self, fraction, text):
+        def apply():
+            self.progress.set_fraction(fraction)
+            self.progress.set_text(text)
+        GLib.idle_add(apply)
+
+    def download_thread(self, spin, path, cancel):
+        part = path + ".part"
+        result = error = None
+        try:
+            done = os.path.getsize(part) if os.path.isfile(part) else 0
+            if done > spin["size"]:
+                done = 0
+            self.show_progress(0, tr("Checking {name}…", name=spin["title"]))
+            digest = hash_file(part) if done else hashlib.sha256()
+            if done < spin["size"]:
+                with open_url(spin["url"], {"Range": f"bytes={done}-"} if done else None) as r:
+                    if r.status != 206:
+                        digest = hashlib.sha256()
+                        done = 0
+                    with open(part, "ab" if done else "wb") as f:
+                        total = GLib.format_size(spin["size"])
+                        shown = 0
+                        while chunk := r.read(MIB):
+                            if cancel.is_set() or self.quit_requested:
+                                GLib.idle_add(self.downloaded, None, None)
+                                return
+                            f.write(chunk)
+                            digest.update(chunk)
+                            done += len(chunk)
+                            if time.monotonic() - shown > 0.2:
+                                shown = time.monotonic()
+                                self.show_progress(done / spin["size"], tr(
+                                    "Downloading {name}: {done} of {total}", name=spin["title"],
+                                    done=GLib.format_size(done), total=total))
+            if done != spin["size"]:
+                raise OSError(tr("The download was interrupted. Click Download to continue."))
+            if spin["sha256"] and digest.hexdigest() != spin["sha256"]:
+                os.remove(part)
+                raise OSError(tr("The downloaded file is damaged. Try downloading again."))
+            os.replace(part, path)
+            folder = os.stat(APP_DIR)
+            with contextlib.suppress(OSError):
+                os.chown(path, folder.st_uid, folder.st_gid)
+            result = path
+        except Exception as e:
+            error = str(e)
+        GLib.idle_add(self.downloaded, result, error)
+
+    def downloaded(self, path, error):
+        self.download_cancel = None
+        self.busy = False
+        self.download_button.set_label(tr("Download"))
+        self.show_progress(0, "")
+        if self.quit_if_requested():
+            return
+        if error:
+            self.message(Gtk.MessageType.ERROR, tr("Download failed"), error)
+        elif path:
+            spin = self.find_spin(self.iso_id)
+            spin.pop("broken", None)
+            if not self.use_iso(path):
+                spin["broken"] = True
         self.update_state()
 
     def refresh_disks(self, keep_selection=True):
@@ -899,6 +1136,9 @@ class Installer(Gtk.Window):
                 self.disk_combo.append(d["path"], f"{d['path']} {d['label']}")
             if current in self.disks:
                 self.disk_combo.set_active_id(current)
+            if not disks:
+                self.disk_combo.append_text(tr("No drives available"))
+                self.disk_combo.set_active(0)
         self.analyze()
 
     def analyze(self):
@@ -951,6 +1191,24 @@ class Installer(Gtk.Window):
         idle = not self.busy
         for widget in self.controls:
             widget.set_sensitive(idle)
+        self.disk_combo.set_sensitive(idle and bool(self.disks))
+        spin = self.find_spin(self.iso_id)
+        downloaded = spin and downloaded_iso(spin)
+        if self.download_cancel:
+            tooltip = None
+        elif self.iso_id == "local":
+            tooltip = tr("Local ISOs don't need to be downloaded.")
+        elif not spin:
+            tooltip = tr("The ISO list isn't available.")
+        elif downloaded:
+            tooltip = tr("Already downloaded to {folder}", folder=APP_DIR)
+        else:
+            tooltip = None
+        self.download_button.set_tooltip_text(tooltip)
+        self.download_button.set_sensitive(bool(self.download_cancel) or (
+            idle and spin is not None and not downloaded))
+        self.iso_combo.set_tooltip_text(self.local[1] if self.iso_id == "local" else
+                                        self.iso_error if self.iso_id == "info" else None)
         self.keep_radio.set_sensitive(idle and self.analysis is not None)
         self.erase_radio.set_sensitive(idle and bool(self.disk_combo.get_active_id()))
         erase = self.erase_radio.get_active()
@@ -1065,8 +1323,7 @@ class Installer(Gtk.Window):
             run(["umount", "-l", target])
             with contextlib.suppress(OSError):
                 os.rmdir(target)
-        if self.iso_mount:
-            self.iso_mount.close()
+        self.close_iso()
         Gtk.main_quit()
 
     def log(self, text):
@@ -1074,10 +1331,7 @@ class Installer(Gtk.Window):
         self.log_file.flush()
 
     def status(self, fraction, text):
-        def apply():
-            self.progress.set_fraction(fraction)
-            self.progress.set_text(text)
-        GLib.idle_add(apply)
+        self.show_progress(fraction, text)
         self.log(f"== {text}")
 
     def run(self, cmd, input=None, check=True, env=None):
@@ -1515,6 +1769,10 @@ TRANSLATIONS = {
         "Speichergerät, auf dem PorteuX installiert wird", "Périphérique de stockage où PorteuX sera installé",
         "Unità di archiviazione in cui verrà installato PorteuX", "Накопитель, на который будет установлен PorteuX",
         "将安装 PorteuX 的存储设备", "PorteuX をインストールする記憶装置"),
+    "No drives available": (
+        "Nenhuma unidade disponível", "No hay unidades disponibles", "Keine Laufwerke verfügbar",
+        "Aucun disque disponible", "Nessuna unità disponibile", "Нет доступных накопителей", "没有可用的磁盘",
+        "使用できるドライブがありません"),
     "The drives running this system are not listed.": (
         "As unidades usadas por este sistema não aparecem na lista.",
         "Las unidades que usa este sistema no aparecen en la lista.",
@@ -1555,6 +1813,59 @@ TRANSLATIONS = {
         "Não foi possível abrir o ISO", "No se pudo abrir la ISO", "Die ISO konnte nicht geöffnet werden",
         "Impossible d'ouvrir l'ISO", "Impossibile aprire la ISO", "Не удалось открыть ISO", "无法打开 ISO",
         "ISO を開けませんでした"),
+    "Loading the ISO list…": (
+        "Carregando a lista de ISOs…", "Cargando la lista de ISO…", "ISO-Liste wird geladen…",
+        "Chargement de la liste des ISO…", "Caricamento dell'elenco delle ISO…", "Загрузка списка ISO…",
+        "正在加载 ISO 列表…", "ISO 一覧を読み込み中…"),
+    "Couldn't get the ISO list": (
+        "Não foi possível obter a lista de ISOs", "No se pudo obtener la lista de ISO",
+        "ISO-Liste konnte nicht abgerufen werden", "Impossible d'obtenir la liste des ISO",
+        "Impossibile ottenere l'elenco delle ISO", "Не удалось получить список ISO", "无法获取 ISO 列表",
+        "ISO 一覧を取得できませんでした"),
+    "Download": ("Baixar", "Descargar", "Herunterladen", "Télécharger", "Scarica", "Скачать", "下载", "ダウンロード"),
+    "Local ISOs don't need to be downloaded.": (
+        "ISOs locais não precisam ser baixadas.", "Las ISO locales no necesitan descargarse.",
+        "Lokale ISOs müssen nicht heruntergeladen werden.", "Les ISO locales n'ont pas besoin d'être téléchargées.",
+        "Le ISO locali non devono essere scaricate.", "Локальные ISO не нужно скачивать.", "本地 ISO 无需下载。",
+        "ローカルの ISO はダウンロード不要です。"),
+    "The ISO list isn't available.": (
+        "A lista de ISOs não está disponível.", "La lista de ISO no está disponible.",
+        "Die ISO-Liste ist nicht verfügbar.", "La liste des ISO n'est pas disponible.",
+        "L'elenco delle ISO non è disponibile.", "Список ISO недоступен.", "ISO 列表不可用。",
+        "ISO 一覧を利用できません。"),
+    "Already downloaded to {folder}": (
+        "Já baixada em {folder}", "Ya descargada en {folder}", "Bereits in {folder} heruntergeladen",
+        "Déjà téléchargée dans {folder}", "Già scaricata in {folder}", "Уже скачано в {folder}",
+        "已下载到 {folder}", "{folder} にダウンロード済み"),
+    "Checking {name}…": (
+        "Verificando {name}…", "Comprobando {name}…", "{name} wird geprüft…", "Vérification de {name}…",
+        "Controllo di {name}…", "Проверка {name}…", "正在检查 {name}…", "{name} を確認中…"),
+    "Downloading {name}: {done} of {total}": (
+        "Baixando {name}: {done} de {total}", "Descargando {name}: {done} de {total}",
+        "{name} wird heruntergeladen: {done} von {total}", "Téléchargement de {name} : {done} sur {total}",
+        "Download di {name}: {done} di {total}", "Загрузка {name}: {done} из {total}",
+        "正在下载 {name}：{done} / {total}", "{name} をダウンロード中: {done} / {total}"),
+    "The downloaded file is damaged. Try downloading again.": (
+        "O arquivo baixado está corrompido. Tente baixar novamente.",
+        "El archivo descargado está dañado. Intente descargarlo de nuevo.",
+        "Die heruntergeladene Datei ist beschädigt. Laden Sie sie erneut herunter.",
+        "Le fichier téléchargé est endommagé. Réessayez le téléchargement.",
+        "Il file scaricato è danneggiato. Riprova a scaricarlo.",
+        "Загруженный файл повреждён. Попробуйте скачать снова.",
+        "下载的文件已损坏，请重新下载。",
+        "ダウンロードしたファイルが壊れています。もう一度ダウンロードしてください。"),
+    "The download was interrupted. Click Download to continue.": (
+        "O download foi interrompido. Clique em Baixar para continuar.",
+        "La descarga se interrumpió. Haga clic en Descargar para continuar.",
+        "Der Download wurde unterbrochen. Klicken Sie auf Herunterladen, um fortzufahren.",
+        "Le téléchargement a été interrompu. Cliquez sur Télécharger pour continuer.",
+        "Il download è stato interrotto. Fai clic su Scarica per continuare.",
+        "Загрузка прервана. Нажмите «Скачать», чтобы продолжить.",
+        "下载已中断。点击“下载”继续。",
+        "ダウンロードが中断されました。「ダウンロード」をクリックすると続行します。"),
+    "Download failed": (
+        "Falha no download", "Error en la descarga", "Download fehlgeschlagen", "Échec du téléchargement",
+        "Download non riuscito", "Ошибка загрузки", "下载失败", "ダウンロードに失敗しました"),
     "Checking the drive…": (
         "Verificando a unidade…", "Comprobando la unidad…", "Laufwerk wird geprüft…", "Vérification du disque…",
         "Controllo dell'unità…", "Проверка накопителя…", "正在检查磁盘…", "ドライブを確認中…"),
@@ -1831,8 +2142,8 @@ def main():
         else:
             os.environ.pop("LD_LIBRARY_PATH", None)
     set_language()
-    if sys.argv[1:] == ["--choose"]:
-        path = choose_iso()
+    if sys.argv[1:2] == ["--choose"]:
+        path = choose_iso(folder=sys.argv[2] if len(sys.argv) > 2 else None)
         if path:
             print(path)
         sys.exit(0 if path else 1)
