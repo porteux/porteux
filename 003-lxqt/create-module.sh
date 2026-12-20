@@ -13,7 +13,7 @@ source "$BUILDER_UTILS_PATH/latest-from-github.sh"
 
 elevate_if_needed "$0" "$@"
 
-LATEST_VERSION=$(get_latest_version_tag_from_github lxqt lxqt-about)
+LATEST_VERSION=$(get_latest_version_tag_from_github lxqt liblxqt)
 [ "$LATEST_VERSION" ] || { echo "Error: could not detect LXQt version." >&2; exit 1; }
 echo -e "Building LXQt ${LATEST_VERSION} based on Slackware ${SLACKWARE_VERSION} ${ARCH}...\n"
 MODULE_NAME="$MODULE_NAME-${LATEST_VERSION}"

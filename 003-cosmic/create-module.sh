@@ -13,6 +13,12 @@ source "$BUILDER_UTILS_PATH/latest-from-github.sh"
 
 elevate_if_needed "$0" "$@"
 
+LATEST_VERSION=$(get_latest_version_tag_from_github pop-os cosmic-epoch)
+LATEST_VERSION=${LATEST_VERSION#epoch-}
+[ "$LATEST_VERSION" ] || { echo "Error: could not detect COSMIC version." >&2; exit 1; }
+echo -e "Building COSMIC ${LATEST_VERSION} based on Slackware ${SLACKWARE_VERSION} ${ARCH}...\n"
+MODULE_NAME="$MODULE_NAME-${LATEST_VERSION}"
+
 ### create module folder
 
 mkdir -p $MODULE_PATH/packages > /dev/null 2>&1

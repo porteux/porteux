@@ -40,6 +40,8 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/libQt6Core5Compat.so* \
 	usr/lib${SYSTEM_BITS}/libQt6DBus.so* \
 	usr/lib${SYSTEM_BITS}/libQt6EglFsKmsSupport.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Graphs.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Graphs2DImpl.so* \
 	usr/lib${SYSTEM_BITS}/libQt6Gui.so* \
 	usr/lib${SYSTEM_BITS}/libQt6LabsFolderListModel.so* \
 	usr/lib${SYSTEM_BITS}/libQt6LabsPlatform.so* \
@@ -59,6 +61,9 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/libQt6QmlModels.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QmlWorkerScript.so* \
 	usr/lib${SYSTEM_BITS}/libQt6Quick.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3D.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3DRuntimeRender.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3DUtils.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2Basic.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2BasicStyleImpl.so* \
@@ -144,6 +149,10 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/qt6/qml/Qt/labs/qmlmodels \
 	usr/lib${SYSTEM_BITS}/qt6/qml/Qt5Compat/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtCore/* \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/Graphs.qmltypes \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/libgraphsplugin.so \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/qmldir \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs2D/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtMultimedia/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtPositioning/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtQml/Models \
