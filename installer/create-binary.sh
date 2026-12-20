@@ -1,6 +1,5 @@
 #!/bin/bash
 
-PYINSTALLER_VERSION="6.22.3"
 SLACKWARE_MIRROR="https://mirrors.slackware.com/slackware/slackware64-15.0"
 PACKAGES="aaa_base aaa_libraries glibc bash coreutils sed grep binutils elfutils nghttp2 libunistring e2fsprogs
 	cyrus-sasl patchelf expat openssl-solibs python3 python-pip glib2 gobject-introspection pygobject3 gtk+3
@@ -57,7 +56,7 @@ cat > "$ROOT_PATH/build/build.sh" <<EOF
 ldconfig
 patchelf --remove-needed libcrypt.so.1 /usr/lib64/libpython3.9.so.1.0 || exit 1
 cd /build || exit 1
-python3 -m pip install -qq --target /build/pyinstaller pyinstaller==$PYINSTALLER_VERSION || { echo "Failed to install PyInstaller."; exit 1; }
+python3 -m pip install -qq --target /build/pyinstaller pyinstaller || { echo "Failed to install PyInstaller."; exit 1; }
 PYTHONPATH=/build/pyinstaller python3 -m PyInstaller -y --log-level ERROR --distpath /build/dist --workpath /build/work porteux-installer.spec || { echo "Failed to create binary."; exit 1; }
 EOF
 
