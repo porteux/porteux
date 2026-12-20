@@ -20,7 +20,7 @@ cd $PRGNAM-master || exit 1
 RUSTFLAGS="${RUSTFLAGS/-Clto=fat/}"
 
 rm -f rust-toolchain*
-CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu just build
+just build-release --target x86_64-unknown-linux-gnu
 cp -aln ./target/x86_64-unknown-linux-gnu/release ./target/
 just rootdir=$PKG install
 
