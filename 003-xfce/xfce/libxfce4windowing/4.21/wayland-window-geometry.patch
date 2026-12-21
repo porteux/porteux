@@ -1,0 +1,310 @@
+Window frames and stacking order on Wayland, when the compositor offers
+xfwm_window_geometry_v1 (protocols/xfwm-window-geometry-v1.xml):
+xfw_window_get_geometry() and xfw_screen_get_windows_stacked() then answer as
+on X11, which the pager's Miniature View needs. Window positions are only
+requested once an app calls one of them. Other compositors are unaffected.
+Builds with meson only: the autotools files are not updated.
+
+diff --git a/libxfce4windowing/xfw-screen-wayland.c b/libxfce4windowing/xfw-screen-wayland.c
+index 9a86d32..892ceb3 100644
+--- a/libxfce4windowing/xfw-screen-wayland.c
++++ b/libxfce4windowing/xfw-screen-wayland.c
+@@ -26,6 +26,7 @@
+ #include "protocols/xdg-output-unstable-v1-client.h"
+ #include "protocols/xfce-foreign-toplevel-management-private-v1-client.h"
+ #include "protocols/xfce-output-private-v1-client.h"
++#include "protocols/xfwm-window-geometry-v1-client.h"
+ 
+ #include "libxfce4windowing-private.h"
+ #include "xfw-monitor-wayland.h"
+@@ -53,6 +54,10 @@ struct _XfwScreenWayland {
+ 
+     struct xfce_foreign_toplevel_manager_private_v1 *xfce_toplevel_manager;
+ 
++    struct xfwm_window_geometry_manager_v1 *geometry_manager;
++    gboolean geometry_followed;
++    guint restack_idle_id;
++
+     gboolean defer_workspace_manager;
+     uint32_t workspace_manager_name;
+     uint32_t workspace_manager_version;
+@@ -207,6 +212,12 @@ xfw_screen_wayland_finalize(GObject *obj) {
+     if (screen->xfce_toplevel_manager != NULL) {
+         xfce_foreign_toplevel_manager_private_v1_destroy(screen->xfce_toplevel_manager);
+     }
++    if (screen->restack_idle_id != 0) {
++        g_source_remove(screen->restack_idle_id);
++    }
++    if (screen->geometry_manager != NULL) {
++        xfwm_window_geometry_manager_v1_destroy(screen->geometry_manager);
++    }
+     if (screen->wlr_toplevel_manager != NULL) {
+         zwlr_foreign_toplevel_manager_v1_destroy(screen->wlr_toplevel_manager);
+     }
+@@ -229,8 +240,11 @@ xfw_screen_wayland_get_windows(XfwScreen *screen) {
+ 
+ static GList *
+ xfw_screen_wayland_get_windows_stacked(XfwScreen *screen) {
+-    _xfw_g_message_once("Wayland does not support discovering window stacking; windows returned are unordered");
+-    return XFW_SCREEN_WAYLAND(screen)->windows_stacked;
++    XfwScreenWayland *wscreen = XFW_SCREEN_WAYLAND(screen);
++    if (!_xfw_screen_wayland_follow_geometry(wscreen)) {
++        _xfw_g_message_once("Wayland does not support discovering window stacking; windows returned are unordered");
++    }
++    return wscreen->windows_stacked;
+ }
+ 
+ static void
+@@ -377,6 +391,8 @@ registry_global(void *data, struct wl_registry *registry, uint32_t name, const c
+         // defer binding to the xfce manager like we need to do for the wlr
+         // manager.
+         wscreen->xfce_toplevel_manager = wl_registry_bind(registry, name, &xfce_foreign_toplevel_manager_private_v1_interface, MIN(version, 2));
++    } else if (strcmp(xfwm_window_geometry_manager_v1_interface.name, interface) == 0) {
++        wscreen->geometry_manager = wl_registry_bind(registry, name, &xfwm_window_geometry_manager_v1_interface, MIN(version, 1));
+     } else if (strcmp(wl_seat_interface.name, interface) == 0) {
+         struct wl_seat *wl_seat = wl_registry_bind(wscreen->wl_registry, name, &wl_seat_interface, 2);
+         XfwSeatWayland *seat = _xfw_seat_wayland_new(XFW_SCREEN(wscreen), wl_seat, name);
+@@ -476,6 +492,9 @@ toplevel_manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *w
+                                             "wlr-handle", wlr_toplevel,
+                                             "xfce-handle", xfce_toplevel,
+                                             NULL);
++    if (screen->geometry_followed) {
++        _xfw_window_wayland_follow_geometry(window, screen->geometry_manager);
++    }
+     screen->windows = g_list_prepend(screen->windows, window);
+     screen->windows_stacked = g_list_prepend(screen->windows_stacked, window);
+     g_hash_table_insert(screen->wlr_windows, wlr_toplevel, window);
+@@ -488,6 +507,40 @@ toplevel_manager_finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *w
+     g_clear_pointer(&screen->wlr_toplevel_manager, zwlr_foreign_toplevel_manager_v1_destroy);
+ }
+ 
++static gint
++compare_stacking_positions(gconstpointer a, gconstpointer b) {
++    guint position_a = _xfw_window_wayland_get_stacking_position(XFW_WINDOW_WAYLAND((gpointer)a));
++    guint position_b = _xfw_window_wayland_get_stacking_position(XFW_WINDOW_WAYLAND((gpointer)b));
++    return position_a < position_b ? -1 : position_a > position_b;
++}
++
++static gboolean
++restack_windows(gpointer data) {
++    XfwScreenWayland *screen = XFW_SCREEN_WAYLAND(data);
++    screen->restack_idle_id = 0;
++    screen->windows_stacked = g_list_sort(screen->windows_stacked, compare_stacking_positions);
++    g_signal_emit_by_name(screen, "window-stacking-changed");
++    return G_SOURCE_REMOVE;
++}
++
++gboolean
++_xfw_screen_wayland_follow_geometry(XfwScreenWayland *screen) {
++    if (screen->geometry_manager != NULL && !screen->geometry_followed) {
++        screen->geometry_followed = TRUE;
++        for (GList *l = screen->windows; l != NULL; l = l->next) {
++            _xfw_window_wayland_follow_geometry(XFW_WINDOW_WAYLAND(l->data), screen->geometry_manager);
++        }
++    }
++    return screen->geometry_manager != NULL;
++}
++
++void
++_xfw_screen_wayland_window_stacking_changed(XfwScreenWayland *screen) {
++    if (screen->restack_idle_id == 0) {
++        screen->restack_idle_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE, restack_windows, screen, NULL);
++    }
++}
++
+ void
+ _xfw_screen_wayland_seat_ready(XfwScreenWayland *screen, XfwSeatWayland *seat) {
+     GList *link = g_list_find(screen->pending_seats, seat);
+diff --git a/libxfce4windowing/xfw-screen-wayland.h b/libxfce4windowing/xfw-screen-wayland.h
+index 29c6e00..3d08d5d 100644
+--- a/libxfce4windowing/xfw-screen-wayland.h
++++ b/libxfce4windowing/xfw-screen-wayland.h
+@@ -43,6 +43,9 @@ void _xfw_screen_wayland_seat_ready(XfwScreenWayland *screen, XfwSeatWayland *se
+ 
+ XfwWorkspace *_xfw_screen_wayland_get_window_workspace(XfwScreenWayland *screen, XfwWindow *window);
+ 
++gboolean _xfw_screen_wayland_follow_geometry(XfwScreenWayland *screen);
++void _xfw_screen_wayland_window_stacking_changed(XfwScreenWayland *screen);
++
+ G_END_DECLS
+ 
+ #endif /* __XFW_SCREEN_WAYLAND_H__ */
+diff --git a/libxfce4windowing/xfw-window-wayland.c b/libxfce4windowing/xfw-window-wayland.c
+index a73a449..85f3008 100644
+--- a/libxfce4windowing/xfw-window-wayland.c
++++ b/libxfce4windowing/xfw-window-wayland.c
+@@ -65,6 +65,7 @@ typedef struct _PendingChanges {
+ struct _XfwWindowWaylandPrivate {
+     struct zwlr_foreign_toplevel_handle_v1 *wlr_handle;
+     struct xfce_foreign_toplevel_handle_v1 *xfce_handle;
++    struct xfwm_window_geometry_v1 *geometry_handle;
+     gint initial_dones_seen;
+     gboolean created_emitted;
+ 
+@@ -75,7 +76,8 @@ struct _XfwWindowWaylandPrivate {
+     gchar *name;
+     XfwWindowState state;
+     XfwWindowCapabilities capabilities;
+-    GdkRectangle geometry;  // unfortunately unsupported
++    GdkRectangle geometry;
++    guint stacking_position;
+     GList *monitors;
+     GList *pending_outputs;
+     guint pending_outputs_id;
+@@ -208,6 +210,14 @@ static const struct xfce_foreign_toplevel_handle_v1_listener xfce_toplevel_handl
+     .workspace_leave = xfce_toplevel_workspace_leave,
+ };
+ 
++static void window_geometry_geometry(void *data, struct xfwm_window_geometry_v1 *geometry_handle, int32_t x, int32_t y, uint32_t width, uint32_t height);
++static void window_geometry_stacking(void *data, struct xfwm_window_geometry_v1 *geometry_handle, uint32_t position);
++
++static const struct xfwm_window_geometry_v1_listener window_geometry_listener = {
++    .geometry = window_geometry_geometry,
++    .stacking = window_geometry_stacking,
++};
++
+ G_DEFINE_FINAL_TYPE_WITH_PRIVATE(XfwWindowWayland, xfw_window_wayland, XFW_TYPE_WINDOW)
+ 
+ static void
+@@ -334,6 +344,9 @@ xfw_window_wayland_finalize(GObject *obj) {
+     if (window->priv->xfce_handle != NULL) {
+         xfce_foreign_toplevel_handle_v1_destroy(window->priv->xfce_handle);
+     }
++    if (window->priv->geometry_handle != NULL) {
++        xfwm_window_geometry_v1_destroy(window->priv->geometry_handle);
++    }
+     zwlr_foreign_toplevel_handle_v1_destroy(window->priv->wlr_handle);
+     g_free(window->priv->class_ids);
+     g_free(window->priv->app_id);
+@@ -400,7 +413,10 @@ xfw_window_wayland_get_capabilities(XfwWindow *window) {
+ 
+ static GdkRectangle *
+ xfw_window_wayland_get_geometry(XfwWindow *window) {
+-    _xfw_g_message_once("xfw_window_get_geometry() unsupported on Wayland");
++    XfwScreenWayland *screen = XFW_SCREEN_WAYLAND(_xfw_window_get_screen(window));
++    if (!_xfw_screen_wayland_follow_geometry(screen)) {
++        _xfw_g_message_once("xfw_window_get_geometry() unsupported on Wayland");
++    }
+     return &XFW_WINDOW_WAYLAND(window)->priv->geometry;
+ }
+ 
+@@ -1220,3 +1236,28 @@ GList *
+ _xfw_window_wayland_get_icon_sizes(XfwWindowWayland *window) {
+     return window->priv->icon_sizes;
+ }
++
++void
++_xfw_window_wayland_follow_geometry(XfwWindowWayland *window, struct xfwm_window_geometry_manager_v1 *manager) {
++    window->priv->geometry_handle = xfwm_window_geometry_manager_v1_get_window_geometry(manager, window->priv->wlr_handle);
++    xfwm_window_geometry_v1_add_listener(window->priv->geometry_handle, &window_geometry_listener, window);
++}
++
++guint
++_xfw_window_wayland_get_stacking_position(XfwWindowWayland *window) {
++    return window->priv->stacking_position;
++}
++
++static void
++window_geometry_geometry(void *data, struct xfwm_window_geometry_v1 *geometry_handle, int32_t x, int32_t y, uint32_t width, uint32_t height) {
++    XfwWindowWayland *window = XFW_WINDOW_WAYLAND(data);
++    window->priv->geometry = (GdkRectangle){ .x = x, .y = y, .width = width, .height = height };
++    g_signal_emit_by_name(window, "geometry-changed");
++}
++
++static void
++window_geometry_stacking(void *data, struct xfwm_window_geometry_v1 *geometry_handle, uint32_t position) {
++    XfwWindowWayland *window = XFW_WINDOW_WAYLAND(data);
++    window->priv->stacking_position = position;
++    _xfw_screen_wayland_window_stacking_changed(XFW_SCREEN_WAYLAND(_xfw_window_get_screen(XFW_WINDOW(window))));
++}
+diff --git a/libxfce4windowing/xfw-window-wayland.h b/libxfce4windowing/xfw-window-wayland.h
+index d2f13e6..18d816e 100644
+--- a/libxfce4windowing/xfw-window-wayland.h
++++ b/libxfce4windowing/xfw-window-wayland.h
+@@ -29,6 +29,7 @@
+ 
+ #include "protocols/wlr-foreign-toplevel-management-unstable-v1-client.h"
+ #include "protocols/xfce-foreign-toplevel-management-private-v1-client.h"
++#include "protocols/xfwm-window-geometry-v1-client.h"
+ 
+ #include "xfw-window-private.h"
+ 
+@@ -53,6 +54,8 @@ typedef struct _IconSize {
+ struct zwlr_foreign_toplevel_handle_v1 *_xfw_window_wayland_get_wlr_handle(XfwWindowWayland *window);
+ struct xfce_foreign_toplevel_handle_v1 *_xfw_window_wayland_get_xfce_handle(XfwWindowWayland *window);
+ GList *_xfw_window_wayland_get_icon_sizes(XfwWindowWayland *window);
++void _xfw_window_wayland_follow_geometry(XfwWindowWayland *window, struct xfwm_window_geometry_manager_v1 *manager);
++guint _xfw_window_wayland_get_stacking_position(XfwWindowWayland *window);
+ 
+ G_END_DECLS
+ 
+diff --git a/protocols/meson.build b/protocols/meson.build
+index 9a181c8..2f22f9a 100644
+--- a/protocols/meson.build
++++ b/protocols/meson.build
+@@ -7,6 +7,7 @@ if enable_wayland
+     'xdg-output-unstable-v1': wl_protocols_pkgdatadir / 'unstable' / 'xdg-output' / 'xdg-output-unstable-v1.xml',
+     'xfce-foreign-toplevel-management-private-v1': 'xfce-wayland-protocols' / 'xfce-foreign-toplevel-management-private-v1.xml',
+     'xfce-output-private-v1': 'xfce-wayland-protocols' / 'xfce-output-private-v1.xml',
++    'xfwm-window-geometry-v1': 'xfwm-window-geometry-v1.xml',
+   }
+ 
+   foreach name, file : protocols
+diff --git a/protocols/xfwm-window-geometry-v1.xml b/protocols/xfwm-window-geometry-v1.xml
+new file mode 100644
+index 0000000..779795e
+--- /dev/null
++++ b/protocols/xfwm-window-geometry-v1.xml
+@@ -0,0 +1,52 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="xfwm_window_geometry_v1">
++  <interface name="xfwm_window_geometry_manager_v1" version="1">
++    <description summary="position, size and stacking order of toplevels">
++      Lets a desktop client, such as the panel's workspace switcher, draw
++      miniatures of the windows on each workspace. The client names a
++      toplevel by its zwlr_foreign_toplevel_handle_v1, so this global is
++      only useful to clients that may already list toplevels.
++    </description>
++    <request name="destroy" type="destructor"/>
++    <request name="get_window_geometry">
++      <description summary="follow one toplevel">
++        If the toplevel handle is already closed, the new object gets no
++        events.
++      </description>
++      <arg name="id" type="new_id" interface="xfwm_window_geometry_v1"/>
++      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
++    </request>
++  </interface>
++
++  <interface name="xfwm_window_geometry_v1" version="1">
++    <description summary="position, size and stacking order of one toplevel">
++      Both events are sent right after this object is created, stacking
++      once the place is known, and again whenever their values change. They
++      stop once the toplevel is closed.
++    </description>
++    <request name="destroy" type="destructor"/>
++    <event name="geometry">
++      <description summary="the window frame">
++        The window's frame, decorations included, in the global logical
++        coordinates that xdg_output's logical_position uses. A toplevel that
++        is minimized, or on a workspace that is not shown, keeps the
++        geometry it will have when shown. While windows keep moving or
++        changing size, this event comes at most about ten times a second,
++        and the last value is always sent.
++      </description>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="width" type="uint"/>
++      <arg name="height" type="uint"/>
++    </event>
++    <event name="stacking">
++      <description summary="place in the stacking order">
++        The toplevel's place in the stacking order, lower being further
++        down. Places only order toplevels: they may have gaps and need not
++        start at 0. When the order changes, every toplevel whose place
++        changed gets this event.
++      </description>
++      <arg name="position" type="uint"/>
++    </event>
++  </interface>
++</protocol>

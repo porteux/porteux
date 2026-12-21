@@ -46,6 +46,7 @@ rm $MODULE_PATH/packages/egl-wayland*
 rm $MODULE_PATH/packages/krb5*
 rm $MODULE_PATH/packages/libsass*
 rm $MODULE_PATH/packages/libwnck3*
+rm $MODULE_PATH/packages/libyaml*
 rm $MODULE_PATH/packages/llvm*
 rm $MODULE_PATH/packages/openldap*
 rm $MODULE_PATH/packages/python-pip*
@@ -75,6 +76,7 @@ for package in \
 	dart-sass \
 	exiv2 \
 	gsound \
+	libgxps \
 ; do
 bash $SCRIPT_PATH/../common/deps/${package}/${package}.SlackBuild || exit 1
 installpkg $MODULE_PATH/packages/${package}*.txz || exit 1
@@ -97,7 +99,6 @@ for package in \
 	geoclue2 \
 	colord-gtk \
 	libportal \
-	libcloudproviders \
 	glycin \
 	exempi \
 	blueprint-compiler \
@@ -136,7 +137,6 @@ for package in \
 	nautilus \
 	nautilus-python \
 	gdm \
-	gspell \
 	libspelling \
 	gnome-text-editor \
 	loupe \
@@ -219,28 +219,36 @@ cd $MODULE_PATH/packages/ || exit 1
 
 {
 rm etc/xdg/autostart/blueman.desktop
+rm usr/bin/gtk4-broadwayd
 rm usr/bin/gtk4-builder-tool
 rm usr/bin/gtk4-demo
 rm usr/bin/gtk4-demo-application
 rm usr/bin/gtk4-encode-symbolic-svg
 rm usr/bin/gtk4-icon-browser
 rm usr/bin/gtk4-icon-editor
+rm usr/bin/gtk4-image-tool
 rm usr/bin/gtk4-launch
+rm usr/bin/gtk4-node-editor
+rm usr/bin/gtk4-path-tool
 rm usr/bin/gtk4-print-editor
+rm usr/bin/gtk4-query-settings
+rm usr/bin/gtk4-rendernode-tool
 rm usr/bin/gtk4-widget-factory
 rm usr/bin/js[0-9]*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstfluidsynthmidi.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstneonhttpsrc.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstopencv.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstopenexr.*
+rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstqml6.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstqmlgl.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstqroverlay.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgsttaglib.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstwebrtc.*
 rm usr/lib${SYSTEM_BITS}/gstreamer-1.0/libgstzxing.*
 rm usr/lib${SYSTEM_BITS}/libcanberra-gtk.*
+rm usr/lib${SYSTEM_BITS}/libdbusmenu-gtk.*
 rm usr/lib${SYSTEM_BITS}/libgstopencv-1.0.*
-rm usr/lib${SYSTEM_BITS}/libgstwebrtcnice.*
+rm usr/lib${SYSTEM_BITS}/libgstwebrtcnice-1.0.*
 rm usr/share/applications/org.freedesktop.IBus*.desktop
 rm usr/share/applications/org.gtk.Demo4.desktop
 rm usr/share/applications/org.gtk.gtk4.NodeEditor.desktop

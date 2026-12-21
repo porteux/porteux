@@ -1,0 +1,36 @@
+Clicking a link in a notification no longer kills the notification daemon on Wayland.
+
+diff -ruN a/xfce4-notifyd/xfce-notify-window.c b/xfce4-notifyd/xfce-notify-window.c
+--- a/xfce4-notifyd/xfce-notify-window.c	2026-12-11 15:10:41.758918000 +0100
++++ b/xfce4-notifyd/xfce-notify-window.c	2026-12-11 15:10:41.764918000 +0100
+@@ -1644,6 +1644,20 @@
+ #endif
+ }
+ 
++static gboolean
++xfce_notify_window_activate_link(GtkLabel *label,
++                                 const gchar *uri)
++{
++    GError *error = NULL;
++
++    if (!gtk_show_uri_on_window(NULL, uri, gtk_get_current_event_time(), &error)) {
++        g_message("Unable to show '%s': %s", uri, error->message);
++        g_error_free(error);
++    }
++
++    return TRUE;
++}
++
+ static void
+ xfce_notify_window_ensure_widgets(XfceNotifyWindow *window) {
+     if (window->icon == NULL) {
+@@ -1702,6 +1716,9 @@
+         gtk_widget_set_valign (window->body, GTK_ALIGN_BASELINE);
+         gtk_box_pack_start(GTK_BOX(vbox), window->body, TRUE, TRUE, 0);
+ 
++        g_signal_connect(window->body, "activate-link",
++                         G_CALLBACK(xfce_notify_window_activate_link), NULL);
++
+         window->button_box = gtk_button_box_new(GTK_ORIENTATION_HORIZONTAL);
+         gtk_button_box_set_layout(GTK_BUTTON_BOX(window->button_box),
+                                   GTK_BUTTONBOX_END);

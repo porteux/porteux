@@ -1,0 +1,123 @@
+Menu signal icons by theme icon name so GTK or the panel recolors them for the menu text color
+
+diff --git a/src/ap-menu-item.c b/src/ap-menu-item.c
+--- a/src/ap-menu-item.c
++++ b/src/ap-menu-item.c
+@@ -83,63 +83,23 @@
+ }
+ 
+ static void
+-update_icon (NMNetworkMenuItem *item, NMApplet *applet)
++update_icon (NMNetworkMenuItem *item)
+ {
+ 	NMNetworkMenuItemPrivate *priv = NM_NETWORK_MENU_ITEM_GET_PRIVATE (item);
+-	gs_unref_object GdkPixbuf *icon_free = NULL, *icon_free2 = NULL;
+-	GdkPixbuf *icon;
+-	int icon_size, scale;
+-	const char *icon_name = NULL;
++	gs_free char *secure_name = NULL;
++	const char *icon_name;
+ 
+ 	if (priv->is_adhoc)
+ 		icon_name = "nm-adhoc";
+-	else
++	else {
+ 		icon_name = mobile_helper_get_quality_icon_name (priv->int_strength);
+-
+-	scale = gtk_widget_get_scale_factor (GTK_WIDGET (item));
+-	icon_size = 24;
+-	if (INDICATOR_ENABLED (applet)) {
+-		/* Since app_indicator relies on GdkPixbuf, we should not scale it */
+-	} else
+-		icon_size *= scale;
+-
+-	icon = nma_icon_check_and_load (icon_name, applet);
+-	if (icon) {
+-		GdkPixbuf *extra_icon;
+-
+-		if (priv->is_insecure) {
+-			extra_icon = nma_icon_check_and_load ("nm-insecure-warn", applet);
+-		} else if (priv->is_encrypted) {
+-			extra_icon = nma_icon_check_and_load ("nm-secure-lock", applet);
+-		} else {
+-			extra_icon = NULL;
+-		}
+-
+-		if (extra_icon) {
+-			icon = icon_free = gdk_pixbuf_copy (icon);
+-
+-			gdk_pixbuf_composite (extra_icon, icon, 0, 0,
+-			                      gdk_pixbuf_get_width (extra_icon),
+-			                      gdk_pixbuf_get_height (extra_icon),
+-			                      0, 0, 1.0, 1.0,
+-			                      GDK_INTERP_NEAREST, 255);
+-		}
+-
+-		/* Scale to menu size if larger so the menu doesn't look awful */
+-		if (gdk_pixbuf_get_height (icon) > icon_size || gdk_pixbuf_get_width (icon) > icon_size)
+-			icon = icon_free2 = gdk_pixbuf_scale_simple (icon, icon_size, icon_size, GDK_INTERP_BILINEAR);
++		if (priv->is_encrypted)
++			icon_name = secure_name = g_strdup_printf ("%.*s-secure-symbolic",
++			                                           (int) (strlen (icon_name) - strlen ("-symbolic")),
++			                                           icon_name);
+ 	}
+ 
+-	if (INDICATOR_ENABLED (applet)) {
+-		/* app_indicator only uses GdkPixbuf */
+-		gtk_image_set_from_pixbuf (GTK_IMAGE (priv->strength), icon);
+-	} else {
+-		cairo_surface_t *surface;
+-
+-		surface = gdk_cairo_surface_create_from_pixbuf (icon, scale, NULL);
+-		gtk_image_set_from_surface (GTK_IMAGE (priv->strength), surface);
+-		cairo_surface_destroy (surface);
+-	}
++	gtk_image_set_from_icon_name (GTK_IMAGE (priv->strength), icon_name, GTK_ICON_SIZE_MENU);
+ }
+ 
+ void
+@@ -156,7 +116,7 @@
+ 	strength = MIN (strength, 100);
+ 	if (strength > priv->int_strength) {
+ 		priv->int_strength = strength;
+-		update_icon (item, applet);
++		update_icon (item);
+ 		update_atk_desc (item);
+ 	}
+ }
+@@ -312,7 +272,7 @@
+ 		gtk_widget_set_sensitive (GTK_WIDGET (item), FALSE);
+ 
+ 	update_label (item, FALSE);
+-	update_icon (item, applet);
++	update_icon (item);
+ 	update_atk_desc (item);
+ 
+ 	return GTK_WIDGET (item);
+diff --git a/src/mb-menu-item.c b/src/mb-menu-item.c
+--- a/src/mb-menu-item.c
++++ b/src/mb-menu-item.c
+@@ -165,20 +165,9 @@
+ 
+ 	/* And the strength icon, if we have strength information at all */
+ 	if (enabled && strength) {
+-		const char *icon_name = mobile_helper_get_quality_icon_name (strength);
+-		GdkPixbuf *icon = nma_icon_check_and_load (icon_name, applet);
+-
+-		if (INDICATOR_ENABLED (applet)) {
+-			/* app_indicator only uses GdkPixbuf */
+-			gtk_image_set_from_pixbuf (GTK_IMAGE (priv->strength), icon);
+-		} else {
+-			int scale = gtk_widget_get_scale_factor (GTK_WIDGET (priv->strength));
+-			cairo_surface_t *surface;
+-
+-			surface = gdk_cairo_surface_create_from_pixbuf (icon, scale, NULL);
+-			gtk_image_set_from_surface (GTK_IMAGE (priv->strength), surface);
+-			cairo_surface_destroy (surface);
+-		}
++		gtk_image_set_from_icon_name (GTK_IMAGE (priv->strength),
++		                              mobile_helper_get_quality_icon_name (strength),
++		                              GTK_ICON_SIZE_MENU);
+ 	}
+ 
+ 	return GTK_WIDGET (item);

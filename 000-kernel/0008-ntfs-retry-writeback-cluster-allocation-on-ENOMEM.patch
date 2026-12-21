@@ -1,0 +1,109 @@
+Date: Fri, 18 Dec 2026 00:00:00 +0200
+Subject: [PATCH] ntfs: don't lose dirty data when writeback runs out of memory
+
+Writeback allocates clusters for delayed-allocation pages through
+ntfs_attr_map_cluster(), which copies the whole runlist with kmemdup()
+after allocating them. On fragmented files that is a high-order
+allocation that fails under memory pressure. The -ENOMEM makes iomap
+fail the whole pending ioend, so the dirty data is dropped without any
+error to the writer, and the page stays a delalloc extent forever.
+
+The copy is only used to roll back a failed mapping pairs update, so
+take it only when that update will run, and with kvmemdup(). Retry the
+writeback mapping on -ENOMEM, as f2fs does, so the remaining
+allocations can't drop data either. Return -EIO instead of -ENOMEM
+when that rollback fails, so the retry never writes to clusters the
+on-disk metadata doesn't record.
+
+--- a/fs/ntfs/attrib.c
++++ b/fs/ntfs/attrib.c
+@@ -5415,18 +5415,29 @@
+ 	WARN_ON(rlc->vcn != vcn);
+ 	lcn = rlc->lcn;
+ 	clu_count = rlc->length;
+-	old_rl_count = ni->runlist.count;
+-	old_rl = kmemdup(ni->runlist.rl,
+-			 old_rl_count * sizeof(*old_rl), GFP_NOFS);
+-	if (!old_rl) {
+-		err = -ENOMEM;
+-		if (ntfs_cluster_free_from_rl(vol, rlc)) {
+-			ntfs_error(vol->sb,
+-				   "Failed to free cluster allocation after runlist backup failure.");
+-			NVolSetErrors(vol);
++
++	if (!update_mp) {
++		u64 free = atomic64_read(&vol->free_clusters) * 100;
++
++		do_div(free, vol->nr_clusters);
++		if (free <= 5)
++			update_mp = true;
++	}
++
++	if (update_mp) {
++		old_rl_count = ni->runlist.count;
++		old_rl = kvmemdup(ni->runlist.rl,
++				  old_rl_count * sizeof(*old_rl), GFP_NOFS);
++		if (!old_rl) {
++			err = -ENOMEM;
++			if (ntfs_cluster_free_from_rl(vol, rlc)) {
++				ntfs_error(vol->sb,
++					   "Failed to free cluster allocation after runlist backup failure.");
++				NVolSetErrors(vol);
++			}
++			kvfree(rlc);
++			goto out;
+ 		}
+-		kvfree(rlc);
+-		goto out;
+ 	}
+ 
+ 	rl = ntfs_runlists_merge(&ni->runlist, rlc, 0, &new_rl_count);
+@@ -5441,14 +5452,6 @@
+ 	ni->runlist.rl = rl;
+ 	ni->runlist.count = new_rl_count;
+ 
+-	if (!update_mp) {
+-		u64 free = atomic64_read(&vol->free_clusters) * 100;
+-
+-		do_div(free, vol->nr_clusters);
+-		if (free <= 5)
+-			update_mp = true;
+-	}
+-
+ 	if (update_mp) {
+ 		ntfs_attr_reinit_search_ctx(ctx);
+ 		err = ntfs_attr_update_mapping_pairs_locked(ni, 0, ni);
+@@ -5460,6 +5463,7 @@
+ 				ntfs_error(vol->sb,
+ 					   "Failed to free cluster allocation. Leaving inconsistent metadata.\n");
+ 				NVolSetErrors(vol);
++				err = -EIO;
+ 				goto out;
+ 			}
+ 
+--- a/fs/ntfs/iomap.c
++++ b/fs/ntfs/iomap.c
+@@ -5,6 +5,7 @@
+  * Copyright (c) 2025 LG Electronics Co., Ltd.
+  */
+ 
++#include <linux/sched/mm.h>
+ #include <linux/writeback.h>
+ 
+ #include "attrib.h"
+@@ -802,10 +803,15 @@
+ 	    offset >= wpc->iomap.offset + wpc->iomap.length) {
+ 		int error;
+ 
++retry:
+ 		error = __ntfs_write_iomap_begin(wpc->inode, offset,
+ 				NTFS_I(wpc->inode)->allocated_size - offset,
+ 				IOMAP_WRITE, &wpc->iomap,
+ 				NTFS_IOMAP_FLAGS_WRITEBACK);
++		if (error == -ENOMEM && !fatal_signal_pending(current)) {
++			memalloc_retry_wait(GFP_NOFS);
++			goto retry;
++		}
+ 		if (error)
+ 			return error;
+ 	}

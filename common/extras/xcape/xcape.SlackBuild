@@ -14,11 +14,8 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-info=$(download_latest_from_github "fulalas" ${PRGNAM})
-VERSION=${info#* }
-
-tar xf ${PRGNAM}-${VERSION}.tar.?z
-cd ${PRGNAM}-${VERSION}
+VERSION=$(download_master_from_github fulalas $PRGNAM main) || exit 1
+cd $PRGNAM-main
 
 CFLAGS="$GCC_CFLAGS" \
 make -j${NUMBER_THREADS}

@@ -15,8 +15,11 @@ cd $TMP
 
 # Select working GNU mirror
 BASE_URL="https://ftp.gnu.org/gnu"
-if ! curl -Is --max-time 5 "$BASE_URL" >/dev/null; then
-	BASE_URL="https://ftp.gnu.org.uk/gnu"
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://mirrors.kernel.org/gnu"
+fi
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://ftp.fau.de/gnu"
 fi
 
 VERSION=$(curl -s ${BASE_URL}/${PRGNAMDOWNLOAD}/ | grep "${PRGNAM}-[0-9]" | grep ".tar.gz" | grep -Ev "sig" | grep -oP 'href="\K[^"]+' | sort -Vr | head -1 | cut -d "-" -f 2 | rev | cut -d "." -f 3- | rev)
@@ -27,7 +30,10 @@ cd $PRGNAM-$VERSION
 
 patch -p1 < $CWD/0001-fix-absolute-directory-prefix.patch
 
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+CFLAGS="$GCC_CFLAGS" \
 ./configure \
 	--prefix=/usr \
 	--libdir=/usr/lib${SYSTEM_BITS} \

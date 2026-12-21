@@ -1,0 +1,293 @@
+lxqt-panel volume plugin: with PulseAudio/PipeWire, always control the system default output.
+The device combo in settings is hidden for PulseAudio; ALSA/OSS work as before.
+
+diff --git a/plugin-volume/audioengine.h b/plugin-volume/audioengine.h
+index 403a82a..7021128 100644
+--- a/plugin-volume/audioengine.h
++++ b/plugin-volume/audioengine.h
+@@ -48,6 +48,8 @@ public:
+     virtual const QString backendName() const = 0;
+ 
+     virtual bool setDefaultSink(AudioDevice *device);
++    virtual bool hasSystemDefaultSink() const { return false; }
++    virtual AudioDevice *systemDefaultSink() const { return nullptr; }
+ 
+ public slots:
+     virtual void commitDeviceVolume(AudioDevice *device) = 0;
+@@ -58,6 +60,7 @@ public slots:
+ 
+ signals:
+     void sinkListChanged();
++    void systemDefaultSinkChanged();
+ 
+ protected:
+     QList<AudioDevice*> m_sinks;
+diff --git a/plugin-volume/lxqtvolume.cpp b/plugin-volume/lxqtvolume.cpp
+index 32110e3..203a91f 100644
+--- a/plugin-volume/lxqtvolume.cpp
++++ b/plugin-volume/lxqtvolume.cpp
+@@ -163,6 +163,7 @@ void LXQtVolume::setAudioEngine(AudioEngine *engine)
+ 
+     m_engine = engine;
+     connect(m_engine, &AudioEngine::sinkListChanged, this, &LXQtVolume::handleSinkListChanged);
++    connect(m_engine, &AudioEngine::systemDefaultSinkChanged, this, &LXQtVolume::handleSinkListChanged);
+ 
+     handleSinkListChanged();
+ }
+@@ -213,23 +214,21 @@ void LXQtVolume::handleSinkListChanged()
+ {
+     if (m_engine)
+     {
+-        if (m_engine->sinks().count() > 0)
++        const QList<AudioDevice*> &sinks = m_engine->sinks();
++        if (sinks.count() > 0)
+         {
+-            m_defaultSink = m_engine->sinks().at(qBound(0, m_defaultSinkIndex, m_engine->sinks().count() - 1));
+-            m_volumeButton->volumePopup()->setSinks(m_engine->sinks(), m_defaultSink);
+-            connect(m_defaultSink, &AudioDevice::volumeChanged, this, [this] { LXQtVolume::showNotification(false); });
+-            connect(m_defaultSink, &AudioDevice::muteChanged, this, [this] { LXQtVolume::showNotification(false); });
+-            connect(m_defaultSink, &AudioDevice::volumeChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
+-            connect(m_defaultSink, &AudioDevice::muteChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
+-            updateTrayIconFromDefaultSink();
++            AudioDevice *sink = m_engine->systemDefaultSink();
++            if (!sink)
++                sink = sinks.at(qBound(0, m_defaultSinkIndex, sinks.count() - 1));
++            m_volumeButton->volumePopup()->setSinks(sinks, sink);
++            setActiveSink(sink);
+ 
+             m_engine->setIgnoreMaxVolume(settings()->value(QStringLiteral(SETTINGS_IGNORE_MAX_VOLUME), SETTINGS_DEFAULT_IGNORE_MAX_VOLUME).toBool());
+         }
+         else
+         {
+-            m_defaultSink = nullptr;
++            setActiveSink(nullptr);
+             m_volumeButton->volumePopup()->setSinks(QList<AudioDevice*>(), nullptr);
+-            m_volumeButton->setIcon(XdgIcon::fromTheme(QStringLiteral("dialog-error")));
+         }
+ 
+         if (m_configDialog)
+@@ -274,21 +273,37 @@ void LXQtVolume::handleDefaultSinkRequested(AudioDevice *device)
+     if (idx < 0)
+         return;
+ 
+-    m_engine->setDefaultSink(device); // PulseAudio: sets server default; no-op for ALSA/OSS
+-
+-    if (m_defaultSink)
+-        disconnect(m_defaultSink, nullptr, this, nullptr);
++    if (m_engine->hasSystemDefaultSink())
++    {
++        m_engine->setDefaultSink(device);
++        return;
++    }
+ 
+-    m_defaultSink = device;
+     m_defaultSinkIndex = idx;
+     settings()->setValue(QStringLiteral(SETTINGS_DEVICE), m_defaultSinkIndex);
+ 
+-    connect(m_defaultSink, &AudioDevice::volumeChanged, this, [this] { LXQtVolume::showNotification(false); });
+-    connect(m_defaultSink, &AudioDevice::muteChanged, this, [this] { LXQtVolume::showNotification(false); });
+-    connect(m_defaultSink, &AudioDevice::volumeChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
+-    connect(m_defaultSink, &AudioDevice::muteChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
++    setActiveSink(device);
++    m_volumeButton->volumePopup()->setDefaultSink(device);
++}
++
++void LXQtVolume::setActiveSink(AudioDevice *sink)
++{
++    if (m_defaultSink != sink)
++    {
++        if (m_defaultSink)
++            disconnect(m_defaultSink, nullptr, this, nullptr);
++
++        m_defaultSink = sink;
++
++        if (m_defaultSink)
++        {
++            connect(m_defaultSink, &AudioDevice::volumeChanged, this, [this] { LXQtVolume::showNotification(false); });
++            connect(m_defaultSink, &AudioDevice::muteChanged, this, [this] { LXQtVolume::showNotification(false); });
++            connect(m_defaultSink, &AudioDevice::volumeChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
++            connect(m_defaultSink, &AudioDevice::muteChanged, this, &LXQtVolume::updateTrayIconFromDefaultSink);
++        }
++    }
+ 
+-    m_volumeButton->volumePopup()->setDefaultSink(m_defaultSink);
+     updateTrayIconFromDefaultSink();
+ }
+ 
+diff --git a/plugin-volume/lxqtvolume.h b/plugin-volume/lxqtvolume.h
+index 2c71e28..93bd195 100644
+--- a/plugin-volume/lxqtvolume.h
++++ b/plugin-volume/lxqtvolume.h
+@@ -72,6 +72,8 @@ protected slots:
+     void updateTrayIconFromDefaultSink();
+ 
+ private:
++    void setActiveSink(AudioDevice *sink);
++
+     AudioEngine *m_engine;
+     VolumeButton *m_volumeButton;
+     int m_defaultSinkIndex;
+diff --git a/plugin-volume/lxqtvolumeconfiguration.cpp b/plugin-volume/lxqtvolumeconfiguration.cpp
+index 287808d..507d636 100644
+--- a/plugin-volume/lxqtvolumeconfiguration.cpp
++++ b/plugin-volume/lxqtvolumeconfiguration.cpp
+@@ -112,6 +112,7 @@ void LXQtVolumeConfiguration::audioEngineChanged(bool checked)
+             settings().setValue(QStringLiteral(SETTINGS_AUDIO_ENGINE), QStringLiteral("Oss"));
+     }
+     ui->ignoreMaxVolumeCheckBox->setEnabled(canIgnoreMaxVolume);
++    ui->devAddedCombo->setVisible(!ui->pulseAudioRadioButton->isChecked());
+ }
+ 
+ void LXQtVolumeConfiguration::sinkSelectionChanged(int index)
+@@ -179,6 +180,7 @@ void LXQtVolumeConfiguration::loadSettings()
+     // currently, this option is only supported by the pulse audio backend
+     if(!ui->pulseAudioRadioButton->isChecked())
+         ui->ignoreMaxVolumeCheckBox->setEnabled(false);
++    ui->devAddedCombo->setVisible(!ui->pulseAudioRadioButton->isChecked());
+ 
+     setComboboxIndexByData(ui->devAddedCombo, settings().value(QStringLiteral(SETTINGS_DEVICE), SETTINGS_DEFAULT_DEVICE), 1);
+     ui->muteOnMiddleClickCheckBox->setChecked(settings().value(QStringLiteral(SETTINGS_MUTE_ON_MIDDLECLICK), SETTINGS_DEFAULT_MUTE_ON_MIDDLECLICK).toBool());
+diff --git a/plugin-volume/pulseaudioengine.cpp b/plugin-volume/pulseaudioengine.cpp
+index 019e0da..23c4157 100644
+--- a/plugin-volume/pulseaudioengine.cpp
++++ b/plugin-volume/pulseaudioengine.cpp
+@@ -69,6 +69,14 @@ void PulseAudioEngine::sinkInfoCallback(pa_context *context, const pa_sink_info
+     emit pulseEngine->sinkInfoReceived(PulseAudioDevice{*info});
+ }
+ 
++void PulseAudioEngine::serverInfoCallback(pa_context *, const pa_server_info *info, void *userdata)
++{
++    PulseAudioEngine *pulseEngine = static_cast<PulseAudioEngine*>(userdata);
++
++    if (info && info->default_sink_name)
++        emit pulseEngine->defaultSinkNameReceived(QString::fromUtf8(info->default_sink_name));
++}
++
+ void PulseAudioEngine::contextEventCallback(pa_context * /*context*/, const char *
+ #ifdef PULSEAUDIO_ENGINE_DEBUG
+         name
+@@ -127,7 +135,9 @@ void PulseAudioEngine::contextSuccessCallback(pa_context *, int , void *userdata
+ void PulseAudioEngine::contextSubscriptionCallback(pa_context * /*context*/, pa_subscription_event_type_t t, uint32_t idx, void *userdata)
+ {
+     PulseAudioEngine *pulseEngine = static_cast<PulseAudioEngine*>(userdata);
+-    if (PA_SUBSCRIPTION_EVENT_REMOVE == t)
++    if ((t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SERVER)
++        pulseEngine->requestServerInfo();
++    else if (PA_SUBSCRIPTION_EVENT_REMOVE == t)
+         emit pulseEngine->sinkRemoved(idx);
+     else
+         pulseEngine->requestSinkInfoUpdate(idx);
+@@ -165,6 +175,7 @@ PulseAudioEngine::PulseAudioEngine(QObject *parent) :
+     connect(this, &PulseAudioEngine::contextStateChanged, this, &PulseAudioEngine::handleContextStateChanged);
+     connect(this, &PulseAudioEngine::sinkRemoved, this, &PulseAudioEngine::removeSink, Qt::QueuedConnection);
+     connect(this, &PulseAudioEngine::sinkInfoReceived, this, &PulseAudioEngine::addOrUpdateSink, Qt::QueuedConnection);
++    connect(this, &PulseAudioEngine::defaultSinkNameReceived, this, &PulseAudioEngine::setDefaultSinkName, Qt::QueuedConnection);
+ 
+     connectContext();
+ }
+@@ -290,11 +301,13 @@ void PulseAudioEngine::setupSubscription()
+     pa_threaded_mainloop_lock(m_mainLoop);
+ 
+     pa_operation *operation;
+-    operation = pa_context_subscribe(m_context, PA_SUBSCRIPTION_MASK_SINK, contextSuccessCallback, this);
++    operation = pa_context_subscribe(m_context, static_cast<pa_subscription_mask_t>(PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SERVER), contextSuccessCallback, this);
+     while (pa_operation_get_state(operation) == PA_OPERATION_RUNNING)
+         pa_threaded_mainloop_wait(m_mainLoop);
+     pa_operation_unref(operation);
+ 
++    requestServerInfo();
++
+     pa_threaded_mainloop_unlock(m_mainLoop);
+ }
+ 
+@@ -390,6 +403,30 @@ void PulseAudioEngine::retrieveSinkInfo(uint32_t idx)
+     pa_threaded_mainloop_unlock(m_mainLoop);
+ }
+ 
++void PulseAudioEngine::requestServerInfo()
++{
++    pa_operation *const operation = pa_context_get_server_info(m_context, serverInfoCallback, this);
++    if (operation)
++        pa_operation_unref(operation);
++}
++
++void PulseAudioEngine::setDefaultSinkName(const QString &name)
++{
++    if (m_defaultSinkName == name)
++        return;
++
++    m_defaultSinkName = name;
++    emit systemDefaultSinkChanged();
++}
++
++AudioDevice *PulseAudioEngine::systemDefaultSink() const
++{
++    for (AudioDevice *dev : m_sinks)
++        if (dev->name() == m_defaultSinkName)
++            return dev;
++    return nullptr;
++}
++
+ void PulseAudioEngine::setMute(AudioDevice *device, bool state)
+ {
+     if (!m_ready)
+diff --git a/plugin-volume/pulseaudioengine.h b/plugin-volume/pulseaudioengine.h
+index e0a3794..a7b076c 100644
+--- a/plugin-volume/pulseaudioengine.h
++++ b/plugin-volume/pulseaudioengine.h
+@@ -52,6 +52,8 @@ public:
+     int volumeMax(AudioDevice */*device*/) const override { return m_maximumVolume; }
+ 
+     bool setDefaultSink(AudioDevice *device) override;
++    bool hasSystemDefaultSink() const override { return true; }
++    AudioDevice *systemDefaultSink() const override;
+ 
+     struct PulseAudioDevice
+     {
+@@ -77,15 +79,18 @@ signals:
+     void readyChanged(bool ready);
+     void sinkRemoved(uint32_t);
+     void sinkInfoReceived(const PulseAudioDevice&);
++    void defaultSinkNameReceived(const QString &name);
+ 
+ private slots:
+     void handleContextStateChanged();
+     void connectContext();
+     void removeSink(uint32_t idx);
+     void addOrUpdateSink(const PulseAudioDevice&);
++    void setDefaultSinkName(const QString &name);
+ 
+ private:
+     static void sinkInfoCallback(pa_context *, const pa_sink_info *, int, void *);
++    static void serverInfoCallback(pa_context *, const pa_server_info *, void *);
+     static void contextStateCallback(pa_context *, void *);
+     static void contextSuccessCallback(pa_context *, int, void *);
+     static void contextSubscriptionCallback(pa_context *,
+@@ -95,6 +100,7 @@ private:
+     static void contextEventCallback(pa_context *, const char *, pa_proplist *, void *);
+ 
+     void retrieveSinks();
++    void requestServerInfo();
+     void setupSubscription();
+     void requestSinkInfoUpdate(uint32_t idx);
+ 
+@@ -108,6 +114,7 @@ private:
+     int m_maximumVolume;
+ 
+     QMap<AudioDevice *, pa_cvolume> m_cVolumeMap;
++    QString m_defaultSinkName;
+ };
+ 
+ #endif // PULSEAUDIOENGINE_H
+diff --git a/plugin-volume/volumepopup.cpp b/plugin-volume/volumepopup.cpp
+index 1fb040d..26487b7 100644
+--- a/plugin-volume/volumepopup.cpp
++++ b/plugin-volume/volumepopup.cpp
+@@ -230,6 +230,7 @@ void VolumePopup::handleSetDefaultClicked()
+         if (row.defaultButton == btn && row.device)
+         {
+             emit defaultSinkRequested(row.device);
++            updateDefaultButtons();
+             return;
+         }
+     }

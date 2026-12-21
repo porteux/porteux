@@ -14,8 +14,11 @@ cd $TMP
 
 # Select working GNU mirror
 BASE_URL="https://ftp.gnu.org/gnu"
-if ! curl -Is --max-time 5 "$BASE_URL" >/dev/null; then
-	BASE_URL="https://ftp.gnu.org.uk/gnu"
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://mirrors.kernel.org/gnu"
+fi
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://ftp.fau.de/gnu"
 fi
 
 VERSION=$(curl -s ${BASE_URL}/${PRGNAM}/ | grep "${PRGNAM}-[0-9]" | grep ".tar.xz" | grep -Ev "sig" | grep -oP 'href="\K[^"]+' | sort -Vr | head -1 | cut -d "-" -f 2 | rev | cut -d "." -f 3- | rev)
@@ -26,8 +29,14 @@ cd $PRGNAM-$VERSION
 
 sed -i 's/^development=true/development=false/' bfd/development.sh
 
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
-CXXFLAGS="$GCC_CXXFLAGS -ffat-lto-objects" \
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+CFLAGS="$GCC_CFLAGS" \
+CXXFLAGS="$GCC_CXXFLAGS" \
 ./configure \
 	--prefix=/usr \
 	--libdir=/usr/lib${SYSTEM_BITS} \

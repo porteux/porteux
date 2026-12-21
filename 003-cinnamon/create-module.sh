@@ -45,7 +45,6 @@ installpkg $MODULE_PATH/packages/libxklavier*.txz || exit 1
 # required from now on
 installpkg $MODULE_PATH/packages/libappindicator*.txz || exit 1
 installpkg $MODULE_PATH/packages/libdbusmenu*.txz || exit 1
-installpkg $MODULE_PATH/packages/libindicator*.txz || exit 1
 
 # cinnamon common deps
 for package in \
@@ -82,19 +81,16 @@ done
 installpkg $MODULE_PATH/packages/aspell*.txz || exit 1
 installpkg $MODULE_PATH/packages/colord*.txz || exit 1
 installpkg $MODULE_PATH/packages/enchant*.txz || exit 1
+installpkg $MODULE_PATH/packages/gcr-[0-9]*.txz || exit 1
 installpkg $MODULE_PATH/packages/gspell*.txz || exit 1
+installpkg $MODULE_PATH/packages/gst-plugins-bad-free*.txz || exit 1
+installpkg $MODULE_PATH/packages/gtk4*.txz || exit 1
 installpkg $MODULE_PATH/packages/iso-codes*.txz || exit 1
+installpkg $MODULE_PATH/packages/libgsf*.txz || exit 1
 installpkg $MODULE_PATH/packages/libgee*.txz || exit 1
-installpkg $MODULE_PATH/packages/libgtop*.txz || exit 1
-installpkg $MODULE_PATH/packages/libhandy*.txz || exit 1
 installpkg $MODULE_PATH/packages/libsoup*.txz || exit 1
-installpkg $MODULE_PATH/packages/libspectre*.txz || exit 1
-installpkg $MODULE_PATH/packages/libwnck3*.txz || exit 1
-installpkg $MODULE_PATH/packages/python-six*.txz || exit 1
 
 # required only for building
-installpkg $MODULE_PATH/packages/libgsf*.txz || exit 1
-rm $MODULE_PATH/packages/libgsf*.txz
 installpkg $MODULE_PATH/packages/python-build*.txz || exit 1
 rm $MODULE_PATH/packages/python-build*.txz
 installpkg $MODULE_PATH/packages/python-flit-core*.txz || exit 1
@@ -105,6 +101,8 @@ installpkg $MODULE_PATH/packages/python-pip*.txz || exit 1
 rm $MODULE_PATH/packages/python-pip*.txz
 installpkg $MODULE_PATH/packages/python-pyproject-hooks*.txz || exit 1
 rm $MODULE_PATH/packages/python-pyproject-hooks*.txz
+installpkg $MODULE_PATH/packages/python-six*.txz || exit 1
+rm $MODULE_PATH/packages/python-six*.txz
 installpkg $MODULE_PATH/packages/python-wheel*.txz || exit 1
 rm $MODULE_PATH/packages/python-wheel*.txz
 installpkg $MODULE_PATH/packages/xtrans*.txz || exit 1
@@ -114,7 +112,6 @@ rm $MODULE_PATH/packages/xtrans*.txz
 for package in \
 	python-tinycss2 \
 	xdotool \
-	python-pytz \
 	libtimezonemap \
 	python-setproctitle \
 	python-ptyprocess \
@@ -123,6 +120,7 @@ for package in \
 	cogl \
 	clutter \
 	caribou \
+	gtk4-layer-shell \
 	python-pexpect \
 	python-polib \
 	python-xapp \
@@ -136,18 +134,11 @@ done
 rm $MODULE_PATH/packages/cogl*.txz
 rm $MODULE_PATH/packages/clutter*.txz
 
-# cinnamon common extras
-for package in \
-	file-roller \
-; do
-bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
-find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
-done
-
 # cinnamon extras
 for package in \
 	gnome-terminal \
-	gnome-system-monitor \
+	superlight \
+	unfold \
 	xapp-symbolic-icons \
 	yaru-icon-theme \
 ; do
@@ -171,7 +162,6 @@ for package in \
 	cinnamon-control-center \
 	muffin \
 	nemo \
-	nemo-extensions \
 	cinnamon-screensaver \
 	cinnamon \
 	xreader \
@@ -189,6 +179,9 @@ strip_package gettext-tools \
 	usr/bin/msgfmt \
 	usr/lib${SYSTEM_BITS}/libgettextlib*.so* \
 	usr/lib${SYSTEM_BITS}/libgettextsrc*.so*
+
+strip_package gst-plugins-bad-free \
+	usr/lib${SYSTEM_BITS}/libgstplay-1.0.so*
 	
 strip_package iso-codes \
 	usr/share/xml/iso-codes/iso_3166-1.xml \
@@ -241,11 +234,26 @@ cd $MODULE_PATH/packages/ || exit 1
 
 {
 rm etc/xdg/autostart/blueman.desktop
+rm usr/bin/gtk4-broadwayd
+rm usr/bin/gtk4-builder-tool
+rm usr/bin/gtk4-demo
+rm usr/bin/gtk4-demo-application
+rm usr/bin/gtk4-encode-symbolic-svg
+rm usr/bin/gtk4-icon-browser
+rm usr/bin/gtk4-icon-editor
+rm usr/bin/gtk4-image-tool
+rm usr/bin/gtk4-launch
+rm usr/bin/gtk4-node-editor
+rm usr/bin/gtk4-path-tool
+rm usr/bin/gtk4-print-editor
+rm usr/bin/gtk4-query-settings
+rm usr/bin/gtk4-rendernode-tool
+rm usr/bin/gtk4-widget-factory
 rm usr/bin/js[0-9]*
 rm usr/lib${SYSTEM_BITS}/libappindicator.*
 rm usr/lib${SYSTEM_BITS}/libdbusmenu-gtk.*
-rm usr/lib${SYSTEM_BITS}/libindicator.*
-rm usr/libexec/indicator-loader
+rm usr/share/applications/gcr-prompter.desktop
+rm usr/share/applications/gcr-viewer.desktop
 
 rm -fr etc/dbus-1/system.d
 rm -fr etc/dconf
@@ -260,6 +268,7 @@ rm -fr usr/lib*/python*/site-packages/psutil/tests
 rm -fr usr/share/gdm
 rm -fr usr/share/glade/pixmaps
 rm -fr usr/share/gnome
+rm -fr usr/share/gtk-4.0
 rm -fr usr/share/gtksourceview-2.0
 rm -fr usr/share/gtksourceview-3.0
 rm -fr usr/share/libdbusmenu

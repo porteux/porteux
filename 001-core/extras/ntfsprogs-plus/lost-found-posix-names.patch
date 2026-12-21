@@ -1,0 +1,61 @@
+ntfsck: give lost+found names the POSIX namespace
+
+FSCK_#<mft> names were made Win32 with no DOS name. The Linux ntfs
+driver and ntfs-3g look for the DOS name of a Win32 name and fail to
+delete or rename these files with ENOENT. Make them POSIX, unless the
+record keeps a DOS name that needs a Win32 partner.
+---
+diff --git a/src/ntfsck.c b/src/ntfsck.c
+index 1ac7d2f..5c1420d 100644
+--- a/src/ntfsck.c
++++ b/src/ntfsck.c
+@@ -2517,6 +2517,30 @@ static int ntfsck_add_filename_to_parent(ntfs_volume *vol,
+ 	return STATUS_OK;
+ }
+ 
++static BOOL ntfsck_inode_has_dos_name(ntfs_inode *ni)
++{
++	ntfs_attr_search_ctx *ctx;
++	FILE_NAME_ATTR *fn;
++	BOOL found = FALSE;
++
++	ctx = ntfs_attr_get_search_ctx(ni, NULL);
++	if (!ctx)
++		return TRUE;
++
++	while (!ntfs_attr_lookup(AT_FILE_NAME, AT_UNNAMED, 0, CASE_SENSITIVE,
++				0, NULL, 0, ctx)) {
++		fn = (FILE_NAME_ATTR *)((u8 *)ctx->attr +
++				le16_to_cpu(ctx->attr->value_offset));
++		if (fn->file_name_type == FILE_NAME_DOS) {
++			found = TRUE;
++			break;
++		}
++	}
++
++	ntfs_attr_put_search_ctx(ctx);
++	return found;
++}
++
+ static int ntfsck_add_inode_to_lostfound(ntfs_inode *ni, FILE_NAME_ATTR *fn,
+ 		ntfs_attr_search_ctx *ctx)
+ {
+@@ -2593,7 +2617,8 @@ rename_fn:
+ 	memcpy(new_fn, fn, sizeof(FILE_NAME_ATTR));
+ 	memcpy(new_fn->file_name, ucs_name, ucs_namelen * sizeof(ntfschar));
+ 	new_fn->file_name_length = ucs_namelen;
+-	new_fn->file_name_type = FILE_NAME_WIN32;
++	new_fn->file_name_type = ntfsck_inode_has_dos_name(ni) ?
++			FILE_NAME_WIN32 : FILE_NAME_POSIX;
+ 	new_fn->parent_directory = MK_LE_MREF(lost_found->mft_no,
+ 			le16_to_cpu(lost_found->mrec->sequence_number));
+ 
+@@ -2681,7 +2706,7 @@ static int ntfsck_add_nameless_inode_to_lostfound(ntfs_inode *ni,
+ 	if (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY)
+ 		new_fn->file_attributes |= FILE_ATTR_I30_INDEX_PRESENT;
+ 	new_fn->file_name_length = ucs_namelen;
+-	new_fn->file_name_type = FILE_NAME_WIN32;
++	new_fn->file_name_type = FILE_NAME_POSIX;
+ 	memcpy(new_fn->file_name, ucs_name, ucs_namelen * sizeof(ntfschar));
+ 
+ 	ntfs_attr_reinit_search_ctx(ctx);

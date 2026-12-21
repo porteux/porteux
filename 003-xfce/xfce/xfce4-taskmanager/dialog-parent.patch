@@ -1,0 +1,71 @@
+Terminate/kill and error dialogs belong to the Task Manager window, so they open over it and stay on top of it.
+
+--- a/src/process-tree-view.c
++++ b/src/process-tree-view.c
+@@ -422,6 +422,15 @@
+ 	g_object_set (treeview->settings, "columns-positions", columns_positions, NULL);
+ }
+ 
++static GtkWindow *
++get_parent_window (GtkMenuItem *mi)
++{
++	GtkWidget *window = g_object_get_data (G_OBJECT (mi), "window");
++	if (window == NULL)
++		window = g_object_get_data (G_OBJECT (gtk_widget_get_parent (GTK_WIDGET (mi))), "window");
++	return GTK_IS_WINDOW (window) ? GTK_WINDOW (window) : NULL;
++}
++
+ static void
+ cb_send_signal (GtkMenuItem *mi, gpointer user_data)
+ {
+@@ -438,7 +447,7 @@
+ 	if ((xtm_signal == XTM_SIGNAL_TERMINATE && prompt_terminate_task) || xtm_signal == XTM_SIGNAL_KILL)
+ 	{
+ 		gint res;
+-		dialog = gtk_message_dialog_new (NULL, 0, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
++		dialog = gtk_message_dialog_new (get_parent_window (mi), 0, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
+ 			(xtm_signal == XTM_SIGNAL_TERMINATE) ? _("Terminate task") : _("Kill task"));
+ 		gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+ 			_("Are you sure you want to send the %s signal to the PID %d?"),
+@@ -453,7 +462,7 @@
+ 
+ 	if (!send_signal_to_pid (pid, xtm_signal))
+ 	{
+-		dialog = gtk_message_dialog_new (NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
++		dialog = gtk_message_dialog_new (get_parent_window (mi), 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
+ 			_("Error sending signal"));
+ 		gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+ 			_("An error was encountered by sending a signal to the PID %d. "
+@@ -485,7 +494,7 @@
+ 
+ 	if (!set_priority_to_pid (pid, priority))
+ 	{
+-		GtkWidget *dialog = gtk_message_dialog_new (NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
++		GtkWidget *dialog = gtk_message_dialog_new (get_parent_window (mi), 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
+ 			_("Error setting priority"));
+ 		gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+ 			_("An error was encountered by setting a priority to the PID %d. "
+@@ -550,6 +559,7 @@
+ 	GtkWidget *menu, *menu_priority, *mi, *accel_label;
+ 
+ 	menu = gtk_menu_new ();
++	g_object_set_data (G_OBJECT (menu), "window", gtk_widget_get_toplevel (GTK_WIDGET (treeview)));
+ 
+ 	if (!pid_is_sleeping (pid))
+ 	{
+@@ -578,6 +588,7 @@
+ 	g_signal_connect (mi, "activate", G_CALLBACK (cb_send_signal), GINT_TO_POINTER (XTM_SIGNAL_KILL));
+ 
+ 	menu_priority = gtk_menu_new ();
++	g_object_set_data (G_OBJECT (menu_priority), "window", gtk_widget_get_toplevel (GTK_WIDGET (treeview)));
+ 
+ 	mi = gtk_menu_item_new_with_label (_("Very low"));
+ 	g_object_set_data (G_OBJECT (mi), "pid", GINT_TO_POINTER (pid));
+@@ -698,6 +709,7 @@
+ 		GtkWidget *mi;
+ 		mi = gtk_menu_item_new_with_label (_("Stop"));
+ 		g_object_set_data (G_OBJECT (mi), "pid", GINT_TO_POINTER (pid));
++		g_object_set_data (G_OBJECT (mi), "window", gtk_widget_get_toplevel (GTK_WIDGET (treeview)));
+ 		if ((event->state & modifiers) == GDK_SHIFT_MASK)
+ 			cb_send_signal (GTK_MENU_ITEM (mi), GINT_TO_POINTER (XTM_SIGNAL_KILL));
+ 		else

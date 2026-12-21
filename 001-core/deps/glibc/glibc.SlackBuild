@@ -14,8 +14,11 @@ cd $TMP
 
 # Select working GNU mirror
 BASE_URL="https://ftp.gnu.org/gnu"
-if ! curl -Is --max-time 5 "$BASE_URL" >/dev/null; then
-	BASE_URL="https://ftp.gnu.org.uk/gnu"
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://mirrors.kernel.org/gnu"
+fi
+if ! curl -fIs --max-time 5 "$BASE_URL" >/dev/null; then
+	BASE_URL="https://ftp.fau.de/gnu"
 fi
 
 VERSION=$(curl -s ${BASE_URL}/${PRGNAM}/ | grep "${PRGNAM}-[0-9]" | grep ".tar.xz" | grep -Ev "sig" | grep -oP 'href="\K[^"]+' | sort -Vr | head -1 | cut -d "-" -f 2 | rev | cut -d "." -f 3- | rev)
@@ -33,6 +36,7 @@ mkdir build-glibc-$VERSION
 cd build-glibc-$VERSION
 
 LDFLAGS="${LDFLAGS/-Wl,--gc-sections/}"
+LDFLAGS="${LDFLAGS/-Wl,--strip-all/}"
 
 GLIBC_CFLAGS="${GCC_CFLAGS/-flto=auto/}"
 GLIBC_CFLAGS="${GLIBC_CFLAGS/-fno-semantic-interposition/}"

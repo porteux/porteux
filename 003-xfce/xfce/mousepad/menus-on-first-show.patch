@@ -1,0 +1,70 @@
+Set up menu tooltips and realign menu items when a menu is first shown
+instead of for every submenu at startup (about 440 items, most of them in
+the two filetype menus).
+
+--- a/mousepad/mousepad-window.c	2026-12-17 15:11:08.612136226 +0100
++++ b/mousepad/mousepad-window.c	2026-12-17 15:11:08.619913801 +0100
+@@ -101,6 +101,10 @@
+                                    GMenuModel *model,
+                                    gint *offset);
+ static void
++mousepad_window_menu_set_tooltips_later (MousepadWindow *window,
++                                         GtkWidget *menu,
++                                         GMenuModel *model);
++static void
+ mousepad_window_menu_item_selected (GtkWidget *menu_item,
+                                     MousepadWindow *window);
+ static void
+@@ -1072,7 +1076,7 @@
+   window->languages_menu = gtk_menu_new_from_model (model);
+   gtk_menu_attach_to_widget (GTK_MENU (window->languages_menu),
+                              GTK_WIDGET (window), NULL);
+-  mousepad_window_menu_set_tooltips (window, window->languages_menu, model, NULL);
++  mousepad_window_menu_set_tooltips_later (window, window->languages_menu, model);
+ 
+   /* hide the default menubar */
+   gtk_application_window_set_show_menubar (GTK_APPLICATION_WINDOW (window), FALSE);
+@@ -1844,6 +1848,34 @@
+ 
+ 
+ static void
++mousepad_window_menu_shown (GtkWidget *menu,
++                            MousepadWindow *window)
++{
++  mousepad_disconnect_by_func (menu, mousepad_window_menu_shown, window);
++  mousepad_object_set_data (menu, "tooltips-set", GINT_TO_POINTER (TRUE));
++  mousepad_window_menu_set_tooltips (window, menu, mousepad_object_get_data (menu, "tooltips-model"), NULL);
++}
++
++
++
++static void
++mousepad_window_menu_set_tooltips_later (MousepadWindow *window,
++                                         GtkWidget *menu,
++                                         GMenuModel *model)
++{
++  gboolean pending = mousepad_object_get_data (menu, "tooltips-model") != NULL;
++
++  mousepad_object_set_data (menu, "tooltips-model", model);
++
++  if (mousepad_object_get_data (menu, "tooltips-set"))
++    mousepad_window_menu_set_tooltips (window, menu, model, NULL);
++  else if (!pending)
++    g_signal_connect_object (menu, "show", G_CALLBACK (mousepad_window_menu_shown), window, 0);
++}
++
++
++
++static void
+ mousepad_window_menu_set_tooltips (MousepadWindow *window,
+                                    GtkWidget *menu,
+                                    GMenuModel *model,
+@@ -1988,7 +2020,7 @@
+           if ((submodel = g_menu_model_get_item_link (model, n, G_MENU_LINK_SUBMENU)) != NULL)
+             {
+               submenu = gtk_menu_item_get_submenu (child->data);
+-              mousepad_window_menu_set_tooltips (window, submenu, submodel, NULL);
++              mousepad_window_menu_set_tooltips_later (window, submenu, submodel);
+             }
+ 
+           child = child->next;

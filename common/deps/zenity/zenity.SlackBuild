@@ -13,7 +13,7 @@ mkdir -p $TMP $PKG
 cd $TMP
 
 VERSION="3.44.5" # higher than this will require libadwaita
-wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/${VERSION}/${PRGNAM}-${VERSION}.tar.gz
+wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/${VERSION}/${PRGNAM}-${VERSION}.tar.gz && gzip -t ${PRGNAM}-${VERSION}.tar.gz 2>/dev/null || wget https://github.com/GNOME/${PRGNAM}/archive/refs/tags/${VERSION}.tar.gz -O ${PRGNAM}-${VERSION}.tar.gz
 
 tar xf $PRGNAM-$VERSION.tar.?z
 cd $PRGNAM-$VERSION

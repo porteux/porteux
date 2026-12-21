@@ -1,0 +1,32 @@
+Workspace Switcher on Wayland: bring back "Workspace Settings" when the
+compositor tells which workspace each window is on (xfwm-wayland does).
+Upstream enables it only on xfwl4.
+
+diff --git a/plugins/pager/pager.c b/plugins/pager/pager.c
+--- a/plugins/pager/pager.c
++++ b/plugins/pager/pager.c
+@@ -38,4 +38,10 @@
+ #define WORKSPACE_SETTINGS_COMMAND "xfwm4-workspace-settings"
+ 
++#ifdef ENABLE_WAYLAND
++#define WINDOWING_HAS_WINDOW_WORKSPACE() (WINDOWING_IS_X11 () || (WINDOWING_IS_WAYLAND () && gdk_wayland_display_query_registry (gdk_display_get_default (), "xfce_foreign_toplevel_manager_private_v1")))
++#else
++#define WINDOWING_HAS_WINDOW_WORKSPACE() WINDOWING_IS_X11 ()
++#endif
++
+ 
+ 
+@@ -760,5 +766,5 @@ pager_plugin_construct (XfcePanelPlugin *panel_plugin)
+   xfce_panel_plugin_menu_show_configure (panel_plugin);
+ 
+-  if (WINDOWING_IS_X11 ()
++  if (WINDOWING_HAS_WINDOW_WORKSPACE ()
+       || g_strcmp0 (g_getenv ("XFCE4_SESSION_COMPOSITOR"), "xfwl4") == 0)
+     {
+@@ -926,5 +932,5 @@ pager_plugin_configure_plugin (XfcePanelPlugin *panel_plugin)
+   object = gtk_builder_get_object (builder, "settings-button");
+   panel_return_if_fail (GTK_IS_BUTTON (object));
+-  if (WINDOWING_IS_X11 ()
++  if (WINDOWING_HAS_WINDOW_WORKSPACE ()
+       || g_strcmp0 (g_getenv ("XFCE4_SESSION_COMPOSITOR"), "xfwl4") == 0)
+     g_signal_connect (G_OBJECT (object), "clicked",

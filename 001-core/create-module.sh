@@ -25,7 +25,6 @@ bash $SCRIPT_PATH/download-packages.sh || exit 1
 
 ### critical libraries that need to be in sync with slackware repo before building
 
-installpkg $MODULE_PATH/packages/glib2*.txz || exit 1
 installpkg $MODULE_PATH/packages/icu4c*.txz || exit 1
 installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1
 installpkg $MODULE_PATH/packages/lua*.txz || exit 1
@@ -39,6 +38,7 @@ rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
 for package in \
 	glibc \
 	zlib-ng \
+	glib2 \
 	zstd \
 	squashfs-tools \
 	duktape \
@@ -63,6 +63,7 @@ for package in \
 	7zip \
 	rpm \
 	wget2 \
+	python3 \
 ; do
 bash $SCRIPT_PATH/extras/${package}/${package}.SlackBuild || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
@@ -170,6 +171,9 @@ find usr/share/kbd -type f -name "*.gz" -exec gunzip {} \;
 
 sed -i '/^ca::ctrlaltdel/c\ca::ctrlaltdel:/sbin/shutdown -r now 2>/dev/null' $MODULE_PATH/packages/etc/inittab
 
+sed -i 's#power) /sbin/init 0#power) pidof elogind >/dev/null || /sbin/init 0#' $MODULE_PATH/packages/etc/acpi/acpi_handler.sh
+grep -q "pidof elogind" $MODULE_PATH/packages/etc/acpi/acpi_handler.sh || { echo "Failed to patch acpi_handler.sh."; exit 1; }
+
 ### remove pwquality dependency
 
 sed -i "s|password    requisite     pam_pwquality.so|#password    requisite     pam_pwquality.so|g" $MODULE_PATH/packages/etc/pam.d/system-auth
@@ -180,6 +184,9 @@ sed -i "s|try_first_pass use_authtok||g" $MODULE_PATH/packages/etc/pam.d/system-
 
 sed -i "s|,mit-krb5-gssapi||g" $MODULE_PATH/packages/usr/lib${SYSTEM_BITS}/pkgconfig/libcurl.pc
 sed -i "s|,libcares||g" $MODULE_PATH/packages/usr/lib${SYSTEM_BITS}/pkgconfig/libcurl.pc
+
+sed -i 's|^WGETFLAGS=.*|WGETFLAGS=""|g' $MODULE_PATH/packages/etc/slackpkg/slackpkg.conf || exit 1
+grep -q '^WGETFLAGS=""$' $MODULE_PATH/packages/etc/slackpkg/slackpkg.conf || { echo "Failed to set slackpkg WGETFLAGS."; exit 1; }
 
 ### set NetworkManager to use internal dhcp
 
@@ -204,8 +211,6 @@ sed -i '/^TMP=\/var\/log\/setup\/tmp$/a [ ! -d \$TMP ] && mkdir -p \$TMP' $MODUL
 
 cd $MODULE_PATH/packages/bin || exit 1
 cp -s fusermount3 fusermount
-cd $MODULE_PATH/packages/usr/bin || exit 1
-cp -s python3 python > /dev/null 2>&1
 cd $MODULE_PATH/packages/usr/lib${SYSTEM_BITS} || exit 1
 cp -s libxml2.so libxml2.so.2 > /dev/null 2>&1
 
@@ -217,7 +222,6 @@ sed -i "s|^VERSION=.*|VERSION=\"${PORTEUX_VERSION}\"|" $MODULE_PATH/packages/etc
 sed -i "s|^VERSION_ID=.*|VERSION_ID=${PORTEUX_VERSION}|" $MODULE_PATH/packages/etc/os-release
 sed -i "s|^PRETTY_NAME=.*|PRETTY_NAME=\"PorteuX ${PORTEUX_VERSION} ${PORTEUX_BUILD}\"|" $MODULE_PATH/packages/etc/os-release
 sed -i "s|^CPE_NAME=.*|CPE_NAME=\"cpe:/o:porteux:porteux_linux:${PORTEUX_VERSION}\"|" $MODULE_PATH/packages/etc/os-release
-[ "$PORTEUX_RELEASE_VERSION" ] && sed -i "0,/PorteuX/s|PorteuX.*|PorteuX v${PORTEUX_RELEASE_VERSION}|" $SCRIPT_PATH/../iso/boot/syslinux/help.txt
 
 ### set permissions
 
@@ -229,7 +233,6 @@ chmod 644 etc/rc.d/rc.inet1
 chmod 644 etc/rc.d/rc.loop
 chmod 755 etc/rc.d/rc.networkmanager
 chmod 644 etc/rc.d/rc.sshd
-chmod 644 etc/rc.d/rc.wireless
 
 ### copy build files to 05-devel
 
@@ -250,13 +253,20 @@ rm etc/motd
 rm etc/termcap
 rm etc/openvpn/sample-config-files
 rm etc/rc.d/rc.inet2
+rm etc/rc.d/rc.wireless
+rm etc/rc.d/rc.wireless.conf
+rm usr/bin/samba-tool
 rm usr/bin/smbtorture
 rm usr/bin/wpa_gui
 rm usr/dict
 rm usr/lib${SYSTEM_BITS}/libicutest.*
 rm usr/lib${SYSTEM_BITS}/libqgpgme.so*
+rm usr/lib${SYSTEM_BITS}/whiptcl.so
 rm usr/libexec/samba/rpcd_*
 rm usr/sbin/make-kernel-backup
+rm usr/sbin/samba
+rm usr/sbin/samba-gpupdate
+rm usr/sbin/samba_*
 rm usr/share/i18n/locales/C
 rm usr/share/pixmaps/wpa_gui.png
 rm var/db/Makefile
@@ -273,14 +283,10 @@ rm -fr usr/lib${SYSTEM_BITS}/services
 rm -fr usr/lib${SYSTEM_BITS}/systemd
 rm -fr usr/lib/ldscripts
 rm -fr usr/lib/modprobe.d
-rm -fr usr/lib*/python*/__phello__
 rm -fr usr/lib*/python*/config-*-x86_64-linux-gnu
-rm -fr usr/lib*/python*/idlelib
-rm -fr usr/lib*/python*/lib2to3
-rm -fr usr/lib*/python*/site-packages/demo
-rm -fr usr/lib*/python*/site-packages/msi
-rm -fr usr/lib*/python*/site-packages/peg_generator
-rm -fr usr/lib*/python*/turtledemo
+rm -fr usr/lib*/python*/site-packages/libmount
+rm -fr usr/lib*/python*/site-packages/rpm
+rm -fr usr/lib*/python*/site-packages/samba
 rm -fr usr/lib*/python*/unittest/__pycache__/
 rm -fr usr/lib/udev
 rm -fr usr/local
@@ -300,6 +306,8 @@ rm -fr usr/share/lynx
 rm -fr usr/share/mc/examples
 rm -fr usr/share/mc/help
 rm -fr usr/share/mc/hints
+rm -fr usr/share/samba/admx
+rm -fr usr/share/samba/setup
 rm -fr usr/share/terminfo/[0-9]
 rm -fr usr/share/terminfo/[A-Z]
 rm -fr usr/share/terminfo/b

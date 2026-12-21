@@ -18,10 +18,6 @@ wget https://gitlab.freedesktop.org/xorg/xserver/-/archive/${PRGNAM}-${VERSION}/
 tar xf xserver-$PRGNAM-$VERSION.tar.?z*
 cd xserver-$PRGNAM-$VERSION
 
-for i in $CWD/*.patch; do
-	patch -p1 < "$i"
-done
-
 sed -i "s|subdir('test')|#subdir('test')|g" meson.build
 
 DEF_FONTPATH="/usr/share/fonts/misc,/usr/share/fonts/local,/usr/share/fonts/TTF,/usr/share/fonts/OTF,/usr/share/fonts/Type1,/usr/share/fonts/CID,/usr/share/fonts/75dpi/:unscaled,/usr/share/fonts/100dpi/:unscaled,/usr/share/fonts/75dpi,/usr/share/fonts/100dpi,/usr/share/fonts/cyrillic"

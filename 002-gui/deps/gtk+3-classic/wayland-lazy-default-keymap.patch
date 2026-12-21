@@ -1,0 +1,170 @@
+Wayland: build the default "us" keymap only if something needs a keymap
+before the compositor sends its own, saving about 1 ms per app start.
+
+--- a/gdk/wayland/gdkkeys-wayland.c	2026-12-17 14:38:00.977435842 +0100
+--- a/gdk/wayland/gdkkeys-wayland.c	2026-12-17 14:42:33.406024601 +0100
++++ b/gdk/wayland/gdkkeys-wayland.c	2026-12-17 14:42:33.407104756 +0100
+@@ -68,6 +68,8 @@
+ 
+ G_DEFINE_TYPE (GdkWaylandKeymap, _gdk_wayland_keymap, GDK_TYPE_KEYMAP)
+ 
++static GdkWaylandKeymap *ensure_keymap (GdkKeymap *keymap);
++
+ static void
+ gdk_wayland_keymap_finalize (GObject *object)
+ {
+@@ -86,6 +88,9 @@
+   GdkWaylandKeymap *keymap_wayland = GDK_WAYLAND_KEYMAP (keymap);
+   gint i;
+ 
++  if (keymap_wayland->xkb_keymap == NULL)
++    return PANGO_DIRECTION_LTR;
++
+   for (i = 0; i < xkb_keymap_num_layouts (keymap_wayland->xkb_keymap); i++)
+     {
+       if (xkb_state_layout_index_is_active (keymap_wayland->xkb_state, i, XKB_STATE_LAYOUT_EFFECTIVE))
+@@ -106,21 +111,21 @@
+ static gboolean
+ gdk_wayland_keymap_get_caps_lock_state (GdkKeymap *keymap)
+ {
+-  return xkb_state_led_name_is_active (GDK_WAYLAND_KEYMAP (keymap)->xkb_state,
++  return xkb_state_led_name_is_active (ensure_keymap (keymap)->xkb_state,
+                                        XKB_LED_NAME_CAPS);
+ }
+ 
+ static gboolean
+ gdk_wayland_keymap_get_num_lock_state (GdkKeymap *keymap)
+ {
+-  return xkb_state_led_name_is_active (GDK_WAYLAND_KEYMAP (keymap)->xkb_state,
++  return xkb_state_led_name_is_active (ensure_keymap (keymap)->xkb_state,
+                                        XKB_LED_NAME_NUM);
+ }
+ 
+ static gboolean
+ gdk_wayland_keymap_get_scroll_lock_state (GdkKeymap *keymap)
+ {
+-  return xkb_state_led_name_is_active (GDK_WAYLAND_KEYMAP (keymap)->xkb_state,
++  return xkb_state_led_name_is_active (ensure_keymap (keymap)->xkb_state,
+                                        XKB_LED_NAME_SCROLL);
+ }
+ 
+@@ -130,7 +135,7 @@
+ 					   GdkKeymapKey **keys,
+ 					   gint          *n_keys)
+ {
+-  struct xkb_keymap *xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  struct xkb_keymap *xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   GArray *retval;
+   guint keycode;
+   xkb_keycode_t min_keycode, max_keycode;
+@@ -182,7 +187,7 @@
+ 					    guint        **keyvals,
+ 					    gint          *n_entries)
+ {
+-  struct xkb_keymap *xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  struct xkb_keymap *xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   gint num_layouts, layout;
+   gint num_entries;
+   gint i;
+@@ -230,7 +235,7 @@
+ gdk_wayland_keymap_lookup_key (GdkKeymap          *keymap,
+ 			       const GdkKeymapKey *key)
+ {
+-  struct xkb_keymap *xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  struct xkb_keymap *xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   const xkb_keysym_t *syms;
+   int num_syms;
+ 
+@@ -336,7 +341,7 @@
+   g_return_val_if_fail (keymap == NULL || GDK_IS_KEYMAP (keymap), FALSE);
+   g_return_val_if_fail (group < 4, FALSE);
+ 
+-  xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+ 
+   modifiers = get_xkb_modifiers (xkb_keymap, state);
+ 
+@@ -366,8 +371,9 @@
+ static guint
+ gdk_wayland_keymap_get_modifier_state (GdkKeymap *keymap)
+ {
+-  struct xkb_keymap *xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
+-  struct xkb_state *xkb_state = GDK_WAYLAND_KEYMAP (keymap)->xkb_state;
++  GdkWaylandKeymap *keymap_wayland = ensure_keymap (keymap);
++  struct xkb_keymap *xkb_keymap = keymap_wayland->xkb_keymap;
++  struct xkb_state *xkb_state = keymap_wayland->xkb_state;
+   xkb_mod_mask_t mods;
+ 
+   mods = xkb_state_serialize_mods (xkb_state, XKB_STATE_MODS_EFFECTIVE);
+@@ -391,7 +397,7 @@
+   };
+   int i;
+ 
+-  xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   mods = get_xkb_modifiers (xkb_keymap, *state);
+ 
+   xkb_state = xkb_state_new (xkb_keymap);
+@@ -422,7 +428,7 @@
+   uint32_t mods, mapped;
+   gboolean ret = TRUE;
+ 
+-  xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   mods = get_xkb_modifiers (xkb_keymap, *state);
+ 
+   xkb_state = xkb_state_new (xkb_keymap);
+@@ -537,11 +543,18 @@
+ GdkKeymap *
+ _gdk_wayland_keymap_new (void)
+ {
+-  GdkWaylandKeymap *keymap;
++  return g_object_new (_gdk_wayland_keymap_get_type(), NULL);
++}
++
++static GdkWaylandKeymap *
++ensure_keymap (GdkKeymap *gdk_keymap)
++{
++  GdkWaylandKeymap *keymap = GDK_WAYLAND_KEYMAP (gdk_keymap);
+   struct xkb_context *context;
+   struct xkb_rule_names names;
+ 
+-  keymap = g_object_new (_gdk_wayland_keymap_get_type(), NULL);
++  if (keymap->xkb_keymap != NULL)
++    return keymap;
+ 
+   context = xkb_context_new (0);
+   if (G_UNLIKELY (!context))
+@@ -563,7 +576,7 @@
+ 
+   update_direction (keymap);
+ 
+-  return GDK_KEYMAP (keymap);
++  return keymap;
+ }
+ 
+ #ifdef G_ENABLE_DEBUG
+@@ -657,20 +670,20 @@
+ struct xkb_keymap *
+ _gdk_wayland_keymap_get_xkb_keymap (GdkKeymap *keymap)
+ {
+-  return GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  return ensure_keymap (keymap)->xkb_keymap;
+ }
+ 
+ struct xkb_state *
+ _gdk_wayland_keymap_get_xkb_state (GdkKeymap *keymap)
+ {
+-  return GDK_WAYLAND_KEYMAP (keymap)->xkb_state;
++  return ensure_keymap (keymap)->xkb_state;
+ }
+ 
+ gboolean
+ _gdk_wayland_keymap_key_is_modifier (GdkKeymap *keymap,
+                                      guint      keycode)
+ {
+-  struct xkb_keymap *xkb_keymap = GDK_WAYLAND_KEYMAP (keymap)->xkb_keymap;
++  struct xkb_keymap *xkb_keymap = ensure_keymap (keymap)->xkb_keymap;
+   struct xkb_state *xkb_state;
+   gboolean is_modifier;
+ 

@@ -13,7 +13,7 @@ mkdir -p $TMP $PKG
 cd $TMP
 
 VERSION="1.36.0"
-wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/${PRGNAM}-${VERSION}/${PRGNAM}-${PRGNAM}-${VERSION}.tar.gz
+wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/${PRGNAM}-${VERSION}/${PRGNAM}-${PRGNAM}-${VERSION}.tar.gz && gzip -t ${PRGNAM}-${PRGNAM}-${VERSION}.tar.gz 2>/dev/null || wget https://github.com/GNOME/${PRGNAM}/archive/refs/tags/${PRGNAM}-${VERSION}.tar.gz -O ${PRGNAM}-${PRGNAM}-${VERSION}.tar.gz
 
 tar xf $PRGNAM-$PRGNAM-$VERSION.tar.?z*
 cd $PRGNAM-$PRGNAM-$VERSION

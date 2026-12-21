@@ -1,0 +1,126 @@
+Wayland: do not load the whole cursor theme at startup. Cursors the
+compositor draws through cursor-shape-v1 never need it; the theme is
+loaded on first use for the others.
+
+diff -ru a/gdk/wayland/gdkcursor-wayland.c b/gdk/wayland/gdkcursor-wayland.c
+--- a/gdk/wayland/gdkcursor-wayland.c	2026-12-17 14:27:02.593595900 +0100
++++ b/gdk/wayland/gdkcursor-wayland.c	2026-12-17 14:50:11.815661600 +0100
+@@ -141,18 +141,19 @@
+ }
+ 
+ static gboolean
+-_gdk_wayland_cursor_update (GdkWaylandDisplay *display_wayland,
+-                            GdkWaylandCursor  *cursor)
++_gdk_wayland_cursor_load (GdkWaylandDisplay *display_wayland,
++                          GdkWaylandCursor  *cursor)
+ {
+   struct wl_cursor *c;
+   struct wl_cursor_theme *theme;
+ 
+-  /* Do nothing if this is not a wl_cursor cursor. */
+-  if (cursor->name == NULL)
+-    return FALSE;
++  cursor->wl_cursor = NULL;
+ 
+   theme = _gdk_wayland_display_get_scaled_cursor_theme (display_wayland,
+                                                         cursor->scale);
++  if (theme == NULL)
++    return FALSE;
++
+   c = wl_cursor_theme_get_cursor (theme, cursor->name);
+   if (!c)
+     {
+@@ -178,6 +179,24 @@
+   return TRUE;
+ }
+ 
++static gboolean
++_gdk_wayland_cursor_update (GdkWaylandDisplay *display_wayland,
++                            GdkWaylandCursor  *cursor)
++{
++  if (cursor->name == NULL)
++    return FALSE;
++
++  if (display_wayland->cursor_shape &&
++      _gdk_wayland_cursor_get_shape (GDK_CURSOR (cursor),
++                                     wp_cursor_shape_manager_v1_get_version (display_wayland->cursor_shape)) != 0)
++    {
++      cursor->wl_cursor = NULL;
++      return TRUE;
++    }
++
++  return _gdk_wayland_cursor_load (display_wayland, cursor);
++}
++
+ void
+ _gdk_wayland_display_update_cursors (GdkWaylandDisplay *display)
+ {
+@@ -229,6 +248,11 @@
+ {
+   GdkWaylandCursor *wayland_cursor = GDK_WAYLAND_CURSOR (cursor);
+ 
++  if (wayland_cursor->wl_cursor == NULL && wayland_cursor->name != NULL &&
++      !g_str_equal (wayland_cursor->name, "none"))
++    _gdk_wayland_cursor_load (GDK_WAYLAND_DISPLAY (gdk_cursor_get_display (cursor)),
++                              wayland_cursor);
++
+   if (wayland_cursor->wl_cursor && wayland_cursor->wl_cursor->image_count > 0)
+     {
+       struct wl_cursor_image *image;
+diff -ru a/gdk/wayland/gdkdevice-wayland.c b/gdk/wayland/gdkdevice-wayland.c
+--- a/gdk/wayland/gdkdevice-wayland.c	2026-12-17 14:27:02.593595900 +0100
++++ b/gdk/wayland/gdkdevice-wayland.c	2026-12-17 14:27:17.891596600 +0100
+@@ -485,7 +485,7 @@
+   { "all-resize", WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE, 1 },
+ };
+ 
+-static unsigned int
++unsigned int
+ _gdk_wayland_cursor_get_shape (GdkCursor *cursor,
+                                int        version)
+ {
+diff -ru a/gdk/wayland/gdkdisplay-wayland.c b/gdk/wayland/gdkdisplay-wayland.c
+--- a/gdk/wayland/gdkdisplay-wayland.c	2026-12-17 14:27:02.593595900 +0100
++++ b/gdk/wayland/gdkdisplay-wayland.c	2026-12-17 14:27:17.891596600 +0100
+@@ -1146,7 +1146,6 @@
+                                       gint         size)
+ {
+   GdkWaylandDisplay *display_wayland = GDK_WAYLAND_DISPLAY(display);
+-  struct wl_cursor_theme *theme;
+   int i;
+ 
+   g_assert (display_wayland);
+@@ -1159,13 +1158,6 @@
+       display_wayland->cursor_theme_size == size)
+     return;
+ 
+-  theme = wl_cursor_theme_load (name, size, display_wayland->shm);
+-  if (theme == NULL)
+-    {
+-      g_warning ("Failed to load cursor theme %s", name);
+-      return;
+-    }
+-
+   for (i = 0; i < GDK_WAYLAND_THEME_SCALES_COUNT; i++)
+     {
+       if (display_wayland->scaled_cursor_themes[i])
+@@ -1174,7 +1166,6 @@
+           display_wayland->scaled_cursor_themes[i] = NULL;
+         }
+     }
+-  display_wayland->scaled_cursor_themes[0] = theme;
+   if (display_wayland->cursor_theme_name != NULL)
+     g_free (display_wayland->cursor_theme_name);
+   display_wayland->cursor_theme_name = g_strdup (name);
+diff -ru a/gdk/wayland/gdkprivate-wayland.h b/gdk/wayland/gdkprivate-wayland.h
+--- a/gdk/wayland/gdkprivate-wayland.h	2026-12-17 14:27:02.593595900 +0100
++++ b/gdk/wayland/gdkprivate-wayland.h	2026-12-17 14:27:17.891596600 +0100
+@@ -90,6 +90,8 @@
+                                             GdkWindow  *window);
+ 
+ const char *_gdk_wayland_cursor_get_name (GdkCursor *cursor);
++unsigned int _gdk_wayland_cursor_get_shape (GdkCursor *cursor,
++                                            int        version);
+ 
+ struct wl_buffer *_gdk_wayland_cursor_get_buffer (GdkCursor *cursor,
+                                                   guint      image_index,

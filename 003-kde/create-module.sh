@@ -30,6 +30,7 @@ cd $MODULE_PATH || exit 1
 bash $SCRIPT_PATH/download-packages.sh || exit 1
 
 installpkg $MODULE_PATH/packages/*.txz || exit 1
+rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
 
 ### packages that require specific stripping
 
@@ -39,6 +40,8 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/libQt6Core5Compat.so* \
 	usr/lib${SYSTEM_BITS}/libQt6DBus.so* \
 	usr/lib${SYSTEM_BITS}/libQt6EglFsKmsSupport.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Graphs.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Graphs2DImpl.so* \
 	usr/lib${SYSTEM_BITS}/libQt6Gui.so* \
 	usr/lib${SYSTEM_BITS}/libQt6LabsFolderListModel.so* \
 	usr/lib${SYSTEM_BITS}/libQt6LabsPlatform.so* \
@@ -58,6 +61,9 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/libQt6QmlModels.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QmlWorkerScript.so* \
 	usr/lib${SYSTEM_BITS}/libQt6Quick.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3D.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3DRuntimeRender.so* \
+	usr/lib${SYSTEM_BITS}/libQt6Quick3DUtils.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2Basic.so* \
 	usr/lib${SYSTEM_BITS}/libQt6QuickControls2BasicStyleImpl.so* \
@@ -94,7 +100,6 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqgif.so \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqicns.so \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqico.so \
-	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqjp2.so \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqjpeg.so \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqsvg.so \
 	usr/lib${SYSTEM_BITS}/qt6/plugins/imageformats/libqtga.so \
@@ -144,6 +149,10 @@ strip_package qt6 \
 	usr/lib${SYSTEM_BITS}/qt6/qml/Qt/labs/qmlmodels \
 	usr/lib${SYSTEM_BITS}/qt6/qml/Qt5Compat/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtCore/* \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/Graphs.qmltypes \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/libgraphsplugin.so \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs/qmldir \
+	usr/lib${SYSTEM_BITS}/qt6/qml/QtGraphs2D/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtMultimedia/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtPositioning/* \
 	usr/lib${SYSTEM_BITS}/qt6/qml/QtQml/Models \
@@ -224,16 +233,6 @@ installpkg $MODULE_PATH/packages/${package}*.txz || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
 done
 
-# kde common extras
-for package in \
-	audacious-plugins \
-	featherpad \
-	kimageformats \
-; do
-bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
-find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
-done
-
 # kde deps
 for package in \
 	phonon \
@@ -257,7 +256,6 @@ for package in \
 	attica \
 	kitemmodels \
 	kitemviews \
-	kplotting \
 	threadweaver \
 	kcodecs \
 	kdbusaddons \
@@ -375,14 +373,26 @@ installpkg $MODULE_PATH/packages/${package}-[0-9]*.txz || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
 done
 
+# kde common extras
+for package in \
+	audacious-plugins \
+	featherpad \
+	kimageformats \
+; do
+bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
+find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
+done
+
 # only required for building
 rm $MODULE_PATH/packages/boost*.txz
 rm $MODULE_PATH/packages/corrosion*.txz
+rm $MODULE_PATH/packages/cups*.txz
 rm $MODULE_PATH/packages/extra-cmake-modules*.txz
 rm $MODULE_PATH/packages/libsass*.txz
 rm $MODULE_PATH/packages/plasma-wayland-protocols*.txz
 rm $MODULE_PATH/packages/python-lxml*.txz
 rm $MODULE_PATH/packages/sassc*.txz
+rm $MODULE_PATH/packages/vulkan-sdk*.txz
 
 ### fake root
 
@@ -421,11 +431,13 @@ rm -fr usr/lib${SYSTEM_BITS}/qt6/mkspecs
 rm -fr usr/share/gdm
 rm -fr usr/share/gnome
 rm -fr usr/share/kde4
+rm -fr usr/share/kdevappwizard
+rm -fr usr/share/qlogging-categories6
 
 find usr/share/wallpapers -mindepth 1 -maxdepth 1 ! \( -name "body-background.png" \) -exec rm -rf '{}' \; 2>/dev/null
 find usr/share/icons -mindepth 1 -maxdepth 1 ! \( -name "breeze" -o -name "breeze-dark" -o -name "hicolor" \) -exec rm -rf '{}' \; 2>/dev/null
 
-[ "$SYSTEM_BITS" == 64 ] && find usr/lib/ -mindepth 1 -maxdepth 1 ! \( -name "python*" \) -exec rm -rf '{}' \; 2>/dev/null
+[ "$SYSTEM_BITS" == 64 ] && find usr/lib/ -mindepth 1 -maxdepth 1 ! \( -name "mozilla" -o -name "python*" \) -exec rm -rf '{}' \; 2>/dev/null
 } >/dev/null 2>&1
 
 strip_clean
@@ -439,11 +451,14 @@ prepare_files_for_cache_de
 
 generate_caches
 
-### kde specific mime cache
+### kde specifics
 
 find $PORTEUX_BUILDER_PATH/caches/mime -mindepth 1 -maxdepth 1 ! -name packages -exec cp -r -t $MODULE_PATH/packages/usr/share/mime/ {} +
 
 restore_files_for_cache_de
+
+# make sure kwin has real-time priority as recommended upstream
+setcap cap_sys_nice=+ep $MODULE_PATH/packages/usr/bin/kwin_wayland || exit 1
 
 ### finalize
 

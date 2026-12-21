@@ -12,20 +12,8 @@ source "$BUILDER_UTILS_PATH/helper.sh"
 
 elevate_if_needed "$0" "$@"
 
-LATEST_VERSION=$(curl -s https://gitlab.xfce.org/xfce/libxfce4util/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
-	if [[ "$ALLOW_TEST" == "yes" ]]; then
-		version=$(head -1)
-		echo "$version" | cut -d '-' -f 2 | cut -d '.' -f-2
-	else
-		while read -r version; do
-			minor=$(echo "$version" | cut -d. -f2)
-			if (( minor % 2 == 0 )); then
-				echo "$version" | cut -d '-' -f 2 | cut -d '.' -f-2
-				break
-			fi
-		done
-	fi
-})
+[[ "$ALLOW_TEST" == "yes" ]] && MINOR='[0-9]+' || MINOR='[0-9]*[02468]'
+LATEST_VERSION=$(curl -fsL https://archive.xfce.org/src/xfce/libxfce4util/ | grep -oP "href=\"\K[0-9]+\.${MINOR}(?=/\")" | sort -Vr | head -1)
 [ "$LATEST_VERSION" ] || { echo "Error: could not detect Xfce version." >&2; exit 1; }
 echo -e "Building Xfce ${LATEST_VERSION} based on Slackware ${SLACKWARE_VERSION} ${ARCH}...\n"
 MODULE_NAME="$MODULE_NAME-${LATEST_VERSION}"
@@ -41,7 +29,7 @@ bash $SCRIPT_PATH/download-packages.sh || exit 1
 
 ### packages outside slackware repository
 
-export SESSION_TEMPLATE=xfce
+export SESSION_TEMPLATE=xfwm-wayland
 export ICON_THEME=elementary-xfce
 
 # required by lightdm
@@ -51,7 +39,6 @@ installpkg $MODULE_PATH/packages/libxklavier*.txz || exit 1
 installpkg $MODULE_PATH/packages/libappindicator*.txz || exit 1
 installpkg $MODULE_PATH/packages/libdbusmenu*.txz || exit 1
 installpkg $MODULE_PATH/packages/libgtop*.txz || exit 1
-installpkg $MODULE_PATH/packages/libindicator*.txz || exit 1
 
 # xfce common deps
 for package in \
@@ -84,7 +71,6 @@ for package in \
 	mate-polkit \
 	network-manager-applet \
 	pavucontrol \
-	xcape \
 ; do
 bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
@@ -110,6 +96,10 @@ installpkg $MODULE_PATH/packages/keybinder3*.txz || exit 1
 
 # required by xfdesktop
 installpkg $MODULE_PATH/packages/libyaml*.txz || exit 1
+rm $MODULE_PATH/packages/libyaml*.txz
+
+[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/llvm*.txz || exit 1; }
+rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
 
 # xfce packages
 for package in \
@@ -129,6 +119,7 @@ for package in \
 	xfce4-settings \
 	xfdesktop \
 	xfwm4-gl \
+	xfwm-wayland \
 	xfce4-taskmanager \
 	xfce4-terminal \
 	xfce4-screenshooter \
@@ -182,13 +173,12 @@ cd $MODULE_PATH/packages/ || exit 1
 
 {
 rm etc/xdg/autostart/blueman.desktop
+rm usr/lib${SYSTEM_BITS}/enchant-2/enchant_aspell.so
+rm usr/lib${SYSTEM_BITS}/enchant-2/enchant_hunspell.so
 rm usr/lib${SYSTEM_BITS}/girepository-1.0/SoupGNOME*
 rm usr/lib${SYSTEM_BITS}/libappindicator.*
 rm usr/lib${SYSTEM_BITS}/libdbusmenu-gtk.*
-rm usr/lib${SYSTEM_BITS}/libindicator.*
-rm usr/lib${SYSTEM_BITS}/libkeybinder.*
 rm usr/lib${SYSTEM_BITS}/libsoup-gnome*
-rm usr/libexec/indicator-loader
 rm usr/share/applications/org.gnome.Vte*.desktop
 rm usr/share/icons/hicolor/scalable/status/computer.svg
 rm usr/share/icons/hicolor/scalable/status/keyboard.svg
@@ -196,7 +186,6 @@ rm usr/share/icons/hicolor/scalable/status/phone.svg
 
 rm -fr usr/share/gdm
 rm -fr usr/share/gnome
-rm -fr usr/share/libindicator
 rm -fr usr/share/themes/Default/balou
 rm -fr usr/share/Thunar
 
@@ -214,6 +203,8 @@ prepare_files_for_cache_de
 ### generate cache files
 
 generate_caches_de
+
+setcap cap_sys_nice=+ep $MODULE_PATH/packages/usr/libexec/xfwm-wayland-realtime || exit 1
 
 ### finalize
 

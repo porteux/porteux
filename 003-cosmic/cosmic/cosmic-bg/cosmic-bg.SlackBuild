@@ -24,6 +24,20 @@ just build-release --target x86_64-unknown-linux-gnu
 cp -aln ./target/x86_64-unknown-linux-gnu/release ./target/
 just rootdir=$PKG install
 
+for mode in Dark Light; do
+cat > $PKG/usr/share/cosmic/com.system76.CosmicBackground.$mode/v1/all << 'EOF'
+(
+    output: "all",
+    source: Path("/usr/share/wallpapers/cosmic-wallpaper.jpg"),
+    filter_by_theme: true,
+    rotation_frequency: 0,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+EOF
+done
+
 mkdir -p $PKG/install
 cat $CWD/slack-desc > $PKG/install/slack-desc
 

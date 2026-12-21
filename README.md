@@ -60,12 +60,14 @@ Boot times are really fast. LXQt, for instance, can boot in only 3 seconds:
 
 [https://youtu.be/DJd38Nch6rQ](https://youtu.be/DJd38Nch6rQ)
 
-CachyOS, considered the fastest Linux distro, is slower than PorteuX in Geekbench 6:
-<img width="2254" height="1375" alt="geekbench" src="https://github.com/user-attachments/assets/679c56fa-3024-4167-b843-81d83857934d" />
+CachyOS, considered the fastest Linux distro, is slower than PorteuX in Geekbench 7.1:
+<img width="2583" height="1464" alt="geekbench7.1" src="https://github.com/user-attachments/assets/31617b61-eea8-4d02-9740-e8a7d15cacfb" />
 
 Sources:
-[CachyOS-260308](https://browser.geekbench.com/v6/cpu/17010269)
-[PorteuX2.7](https://browser.geekbench.com/v6/cpu/17010360)
+[CachyOS-261123](https://browser.geekbench.com/v7/cpu/987712) 
+[PorteuX3.0](https://browser.geekbench.com/v7/cpu/987797)
+
+In a broader comparison of 31 tests from the [Phoronix Test Suite](https://www.phoronix-test-suite.com) (gaming, compression, video encoding, compiling, Python, databases, browsers and more), PorteuX is faster than CachyOS in 87% of the tests, scoring ~10% higher overall. Full results are on the [Benchmarks](https://github.com/porteux/porteux/wiki/Benchmarks) wiki page.
 
 All this performance benefit is achieved without providing ancient software. This means that the kernel, desktop environments and packages are usually as new as possible.
 

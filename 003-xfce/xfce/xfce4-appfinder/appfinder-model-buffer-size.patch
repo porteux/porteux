@@ -1,0 +1,23 @@
+Fix the history and bookmarks buffers doubling on every saved command, which makes a running appfinder crash after about 24 commands.
+
+diff -ruN a/src/appfinder-model.c b/src/appfinder-model.c
+--- a/src/appfinder-model.c
++++ b/src/appfinder-model.c
+@@ -2778,7 +2778,7 @@
+     }
+ 
+   /* optimization for next run */
+-  old_len = contents->allocated_len;
++  old_len = contents->len;
+ 
+   g_free (filename);
+   g_string_free (contents, TRUE);
+@@ -3045,7 +3045,7 @@
+     }
+ 
+   /* optimization for next run */
+-  old_len = contents->allocated_len;
++  old_len = contents->len;
+ 
+   g_free (filename);
+   g_string_free (contents, TRUE);

@@ -1,0 +1,17 @@
+Query only size, free and used space for the disk usage of a folder.
+Asking for all filesystem attributes made GIO re-read the whole mount
+table on every call (19 times at startup for the side pane).
+
+--- a/thunar/thunar-gio-extensions.c	2026-12-17 15:18:36.927738005 +0100
++++ b/thunar/thunar-gio-extensions.c	2026-12-17 15:18:36.935092437 +0100
+@@ -770,7 +770,9 @@
+   _thunar_return_if_fail (fs_space_info_return != NULL);
+ 
+   filesystem_info = g_file_query_filesystem_info (file,
+-                                                  THUNARX_FILESYSTEM_INFO_NAMESPACE,
++                                                  G_FILE_ATTRIBUTE_FILESYSTEM_SIZE ","
++                                                  G_FILE_ATTRIBUTE_FILESYSTEM_FREE ","
++                                                  G_FILE_ATTRIBUTE_FILESYSTEM_USED,
+                                                   cancellable, NULL);
+ 
+   fs_space_info_return->fs_size_total_read_ok = FALSE;

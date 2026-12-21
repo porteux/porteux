@@ -20,18 +20,20 @@ VERSION=${info#* }
 tar xf $PRGNAM-$VERSION.tar.?z*
 cd $PRGNAM-$VERSION
 
-# avoid useless dependency
-sed -i 's|which yelp-build|which ls|g' autogen.sh
-
 # faster build
 sed -i 's|doc help||g' Makefile.am
 
 export LIGHTDM_USER=gdm
 export LIGHTDM_GROUP=gdm
 
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
+autoreconf -fi
+
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+CFLAGS="$GCC_CFLAGS" \
 CXXFLAGS="$GCC_CXXFLAGS" \
-./autogen.sh \
+./configure \
 	--prefix=/usr \
 	--libdir=/usr/lib${SYSTEM_BITS} \
 	--localstatedir=/var \

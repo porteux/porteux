@@ -21,7 +21,7 @@ if [ -z "$RESET" ] && [ -L "/var/lib/flatpak" ] && [ -e "$(readlink -f /var/lib/
 
 	# Make sure xdg-desktop-portal is running
 	if command -v /usr/libexec/xdg-desktop-portal >/dev/null; then
-		setsid /usr/libexec/xdg-desktop-portal -r > /dev/null 2>&1 &
+		setsid /usr/libexec/xdg-desktop-portal > /dev/null 2>&1 &
 	fi
 
 	exec flatpak_ "${@}"

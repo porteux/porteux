@@ -36,7 +36,6 @@ installpkg $MODULE_PATH/packages/libxklavier*.txz || exit 1
 # required from now on
 installpkg $MODULE_PATH/packages/libappindicator*.txz || exit 1
 installpkg $MODULE_PATH/packages/libdbusmenu*.txz || exit 1
-installpkg $MODULE_PATH/packages/libindicator*.txz || exit 1
 
 # lxde common deps
 for package in \
@@ -44,8 +43,6 @@ for package in \
 	lightdm \
 	vte \
 	libnma \
-	libfm-extra \
-	menu-cache \
 ; do
 bash $SCRIPT_PATH/../common/deps/${package}/${package}.SlackBuild || exit 1
 installpkg $MODULE_PATH/packages/${package}*.txz || exit 1
@@ -78,12 +75,13 @@ rm -fr "${MODULE_PATH:?}/${current_package}" && cd "$MODULE_PATH" || exit 1
 # required by lxpanel
 installpkg $MODULE_PATH/packages/libwnck3*.txz || exit 1
 installpkg $MODULE_PATH/packages/keybinder3*.txz || exit 1
-
-# only required to build menu-cache
-rm $MODULE_PATH/packages/libfm-extra*.txz
+installpkg $MODULE_PATH/packages/wireless_tools*.txz || exit 1
+rm $MODULE_PATH/packages/wireless_tools*.txz
 
 # lxde packages
 for package in \
+	libfm-extra \
+	menu-cache \
 	libfm \
 	pcmanfm \
 	lxterminal \
@@ -103,6 +101,9 @@ bash $SCRIPT_PATH/lxde/${package}/${package}.SlackBuild || exit 1
 installpkg $MODULE_PATH/packages/${package}*.txz || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
 done
+
+# only required to build menu-cache
+rm $MODULE_PATH/packages/libfm-extra*.txz
 
 ### fake root
 
@@ -128,9 +129,6 @@ cd $MODULE_PATH/packages/ || exit 1
 rm etc/xdg/autostart/blueman.desktop
 rm usr/lib${SYSTEM_BITS}/libappindicator.*
 rm usr/lib${SYSTEM_BITS}/libdbusmenu-gtk.*
-rm usr/lib${SYSTEM_BITS}/libindicator.*
-rm usr/lib${SYSTEM_BITS}/libkeybinder.*
-rm usr/libexec/indicator-loader
 
 rm -fr usr/share/gdm
 rm -fr usr/share/gnome

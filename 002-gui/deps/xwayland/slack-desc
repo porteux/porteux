@@ -1,0 +1,12 @@
+        |-----handy-ruler------------------------------------------------------|
+xwayland: xwayland (X Clients under Wayland)
+xwayland:
+xwayland: Wayland is a complete window system in itself, but even so, if we're
+xwayland: migrating away from X, it makes sense to have a good backwards
+xwayland: compatibility story. With a few changes, the Xorg server can be
+xwayland: modified to use Wayland input devices for input and forward either the
+xwayland: root window or individual top-level windows as wayland surfaces.
+xwayland:
+xwayland:
+xwayland:
+xwayland: Homepage: https://wayland.freedesktop.org/xserver.html

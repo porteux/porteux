@@ -12,7 +12,7 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/main/${PRGNAM}-main.tar.gz
+wget https://gitlab.gnome.org/GNOME/${PRGNAM}/-/archive/main/${PRGNAM}-main.tar.gz && gzip -t ${PRGNAM}-main.tar.gz 2>/dev/null || wget https://github.com/GNOME/${PRGNAM}/archive/refs/heads/main.tar.gz -O ${PRGNAM}-main.tar.gz
 tar xf ${PRGNAM}-main.tar.?z*
 cd ${PRGNAM}-main
 VERSION=$(date -r . +%Y%m%d)
@@ -30,11 +30,6 @@ meson setup \
 
 DESTDIR=$PKG ninja -j${NUMBER_THREADS} install
 
-# Remove all extra bits included in the base libnma package
-# This package is _ONLY_ for the gtk4 lib
-rm -r $PKG/usr/include
-rm -r $PKG/usr/share/glib-2.0
-rm -r $PKG/usr/share/locale
 rm -f $PKG/usr/share/vala/vapi/libnma.deps
 rm -f $PKG/usr/share/vala/vapi/libnma.vapi
 rm -f $PKG/usr/share/gir-1.0/NMA-1.0.gir

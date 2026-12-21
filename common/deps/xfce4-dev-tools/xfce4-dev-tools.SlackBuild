@@ -12,35 +12,41 @@ set -e
 mkdir -p $TMP $PKG
 cd $TMP
 
-DOWNLOADVERSION=$(curl -s https://gitlab.xfce.org/xfce/${PRGNAM}/-/tags?format=atom | grep -oPm 20 '(?<= <title>)[^<]+' | grep -Ev '^xfce-|pre' | sort -Vr | {
-	if [[ "$ALLOW_TEST" == "yes" ]]; then
-		head -1
-	else
-		while read -r version; do
-			minor=$(echo "$version" | cut -d. -f2)
-			if (( minor % 2 == 0 )); then
-				echo "$version"
-				break
-			fi
-		done
-	fi
-})
-VERSION=$(echo $DOWNLOADVERSION | rev | cut -d '-' -f 1 | rev)
-wget https://gitlab.xfce.org/xfce/${PRGNAM}/-/archive/${DOWNLOADVERSION}/${PRGNAM}-${DOWNLOADVERSION}.tar.gz
+[[ "$ALLOW_TEST" == "yes" ]] && MINOR='[0-9]+' || MINOR='[0-9]*[02468]'
+BRANCH=$(curl -fsL https://archive.xfce.org/src/xfce/${PRGNAM}/ | grep -oP "href=\"\K[0-9]+\.${MINOR}(?=/\")" | sort -Vr | head -1)
+TARBALL=$(curl -fsL https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/ | grep -oP "href=\"\K${PRGNAM}-[0-9.]+[0-9]\.tar\.\w+(?=\")" | sort -Vr | head -1)
+VERSION=$(echo $TARBALL | grep -oP "^${PRGNAM}-\K[0-9.]+[0-9]")
+wget https://archive.xfce.org/src/xfce/${PRGNAM}/${BRANCH}/${TARBALL}
 
-tar xf $PRGNAM-$DOWNLOADVERSION.tar.?z*
-cd $PRGNAM-$DOWNLOADVERSION
+tar xf $TARBALL
+cd $PRGNAM-$VERSION
 
-CFLAGS="$GCC_CFLAGS" \
-./autogen.sh \
-	--prefix=/usr \
-	--libdir=/usr/lib${SYSTEM_BITS} \
-	--sysconfdir=/etc \
-	--disable-static \
-	--disable-debug \
-	--build=$ARCH-porteux-linux
+if [ -f meson.build ]; then
+	sed -i "s|subdir('docs')|#subdir('docs')|g" meson.build
+	sed -i "s|subdir('tests')|#subdir('tests')|g" meson.build
 
-make -j${NUMBER_THREADS} install-strip DESTDIR=$PKG
+	mkdir meson-build && cd meson-build
+	CFLAGS="$GCC_CFLAGS" \
+	meson setup \
+		--prefix=/usr \
+		--libdir=/usr/lib${SYSTEM_BITS} \
+		--sysconfdir=/etc \
+		--buildtype=release \
+		--strip
+
+	DESTDIR=$PKG ninja -j${NUMBER_THREADS} install
+else
+	CFLAGS="$GCC_CFLAGS" \
+	./configure \
+		--prefix=/usr \
+		--libdir=/usr/lib${SYSTEM_BITS} \
+		--sysconfdir=/etc \
+		--disable-static \
+		--disable-debug \
+		--build=$ARCH-porteux-linux
+
+	make -j${NUMBER_THREADS} install-strip DESTDIR=$PKG
+fi
 
 find $PKG -type f -name "*.la" -delete
 

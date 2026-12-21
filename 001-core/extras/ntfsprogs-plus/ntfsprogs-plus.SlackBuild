@@ -17,9 +17,14 @@ cd $TMP
 VERSION=$(download_master_from_github $PRGNAM $PRGNAM ntfs-next) || exit 1
 cd ${PRGNAM}-ntfs-next
 
+patch -p1 < $CWD/lost-found-posix-names.patch
+
 ./autogen.sh
 
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+CFLAGS="$GCC_CFLAGS" \
 ./configure \
 	--prefix=/usr \
 	--libdir=/usr/lib$SYSTEM_BITS \

@@ -1,0 +1,31 @@
+Reload removes the expand arrow of collapsed folders left empty in the details view.
+
+diff --git a/thunar/thunar-tree-view-model.c b/thunar/thunar-tree-view-model.c
+index 76b9f29..0cec131 100644
+--- a/thunar/thunar-tree-view-model.c
++++ b/thunar/thunar-tree-view-model.c
+@@ -2915,13 +2915,18 @@ thunar_tree_view_model_dir_files_changed (Node       *node_parent,
+           g_free (new_order);
+         }
+ 
+-      if (thunar_file_is_directory (file)
+-          && !thunar_file_is_empty_directory (file)
+-          && !node->loaded
+-          && !thunar_tree_view_model_node_has_dummy_child (node))
++      if (thunar_file_is_directory (file) && !node->loaded)
+         {
+-          dummy_added = TRUE;
+-          thunar_tree_view_model_node_add_dummy_child (node);
++          gboolean has_dummy = thunar_tree_view_model_node_has_dummy_child (node);
++          gboolean is_empty = thunar_file_is_empty_directory (file);
++
++          if (!is_empty && !has_dummy)
++            {
++              dummy_added = TRUE;
++              thunar_tree_view_model_node_add_dummy_child (node);
++            }
++          else if (is_empty && has_dummy)
++            thunar_tree_view_model_node_drop_dummy_child (node);
+         }
+ 
+       GTK_TREE_ITER_INIT (tree_iter, model->stamp, iter);

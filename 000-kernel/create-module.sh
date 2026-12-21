@@ -23,6 +23,21 @@ fi
 IFS='.-' read -r KERNEL_MAJOR_VERSION KERNEL_MINOR_VERSION KERNEL_PATCH_VERSION <<< "$KERNEL_VERSION"
 CRIPPLED_MODULE_NAME="06-crippled-sources-${KERNEL_VERSION}"
 
+if [ "${AFDO:-yes}" != "yes" ] && [ "${AFDO:-yes}" != "no" ] && [ "${AFDO:-yes}" != "train" ]; then
+	echo "AFDO must be yes, no or train." && exit 1
+fi
+
+if [ ${AFDO:-yes} = "train" ] && [ ${GCC:-no} = "yes" ]; then
+	echo "AFDO=train can't be used with GCC=yes." && exit 1
+fi
+
+if [ ${GCC:-no} != "yes" ] && [ ${AFDO:-yes} = "yes" ] && [ -f ${SCRIPT_PATH}/kernel.afdo.version ]; then
+	afdo_trained_version=$(cut -d. -f1,2 ${SCRIPT_PATH}/kernel.afdo.version)
+	if [ "$afdo_trained_version" != "${KERNEL_MAJOR_VERSION}.${KERNEL_MINOR_VERSION}" ]; then
+		echo "Warning: kernel.afdo was trained on kernel ${afdo_trained_version}. Retrain it with AFDO=train and fdo-train.sh."
+	fi
+fi
+
 ### create module folder
 
 if [ ${ONLY_HEADERS:-no} = "yes" ]; then
@@ -41,7 +56,7 @@ fi
 
 ### set compiler and linker
 
-if [ ${CLANG:-no} = "yes" ]; then
+if [ ${GCC:-no} != "yes" ]; then
 	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1; }
 	rm $MODULE_PATH/packages/libxml2*.txz > /dev/null 2>&1
 	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/llvm*.txz || exit 1; }
@@ -113,10 +128,6 @@ if [ ${AUFS:-no} = "yes" ]; then
 		done
 	fi
 	rm -fr ../aufs_sources
-elif [ ${OVERLAYFS:-no} = "yes" ]; then
-	echo "Patching OverlayFS dynamic layers support..."
-	patch -N -p1 < ${SCRIPT_PATH}/overlayfs-dynamic-layers.patch > /dev/null 2>&1 || { echo "Failed to apply OverlayFS dynamic layers patch."; exit 1; }
-	sed -i "s|CONFIG_OVERLAY_FS_METACOPY=y|# CONFIG_OVERLAY_FS_METACOPY is not set|" .config
 else
 	echo "Downloading aufs-ng..."
 	git clone --depth 1 https://github.com/fulalas/aufs-ng fs/aufs-ng > /dev/null 2>&1 || { echo "Failed to download aufs-ng."; exit 1; }
@@ -143,9 +154,15 @@ mv ${MODULE_PATH}/packages/${current_package}*.txz ${PORTEUX_BUILDER_PATH}/05-de
 
 cd $MODULE_PATH/linux-${KERNEL_VERSION} || exit 1
 
-echo "Patching dead code elimination support..."
-patch -N -p1 < ${SCRIPT_PATH}/0001-dead-code-elimination.patch > /dev/null 2>&1 || { echo "Failed to apply dead code elimination patch."; exit 1; }
-sed -i 's|^\t\t\*(\.smp_locks)$|\t\tKEEP(*(.smp_locks))|' arch/x86/kernel/vmlinux.lds.S
+if [ ${GCC:-no} = "yes" ]; then
+	echo "Patching dead code elimination support..."
+	patch -N -p1 < ${SCRIPT_PATH}/0001-dead-code-elimination.patch > /dev/null 2>&1 || { echo "Failed to apply dead code elimination patch."; exit 1; }
+fi
+
+if [ ${GCC:-no} != "yes" ]; then
+	echo "Patching AutoFDO for full LTO..."
+	patch -N -p1 < ${SCRIPT_PATH}/0007-autofdo-full-lto.patch > /dev/null 2>&1 || { echo "Failed to apply AutoFDO full LTO patch."; exit 1; }
+fi
 
 echo "Patching ntfs colon character support..."
 patch -N -p1 < ${SCRIPT_PATH}/0004-ntfs-allow-colon-in-filenames.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs colon support patch."; exit 1; }
@@ -153,16 +170,18 @@ patch -N -p1 < ${SCRIPT_PATH}/0004-ntfs-allow-colon-in-filenames.patch > /dev/nu
 echo "Patching zstd..."
 patch -N -p1 < ${SCRIPT_PATH}/0002-zstd-add-fallback-aliases-for-disabled-BMI2-variants.patch > /dev/null 2>&1 || { echo "Failed to apply zstd patch."; exit 1; }
 patch -N -p1 < ${SCRIPT_PATH}/0002-zstd-use-cpu_feature_enabled-for-BMI2-dispatch.patch > /dev/null 2>&1 || { echo "Failed to apply zstd patch."; exit 1; }
-patch -N -p1 < ${SCRIPT_PATH}/0002-zstd-btrfs-avoid-a-copy-in-zstd_decompress_bio.patch > /dev/null 2>&1 || { echo "Failed to apply zstd patch."; exit 1; }
 
 echo "Patching MemAvailable..."
 patch -N -p1 < ${SCRIPT_PATH}/0003-mm-count-GPU-pool-pages-in-MemAvailable.patch > /dev/null 2>&1 || { echo "Failed to apply MemAvailable patch."; exit 1; }
 
-echo "Patching file read optimization..."
-patch -N -p1 < ${SCRIPT_PATH}/0005-fs-avoid-spurious-dentry-ref-unref-cycle-on-open.patch > /dev/null 2>&1 || { echo "Failed to apply file read patch."; exit 1; }
-
 echo "Patching lockless page cache reads..."
 patch -N -p1 < ${SCRIPT_PATH}/0006-mm-read-the-page-cache-without-folio-references.patch > /dev/null 2>&1 || { echo "Failed to apply lockless page cache reads patch."; exit 1; }
+
+echo "Patching ntfs writeback data loss under memory pressure..."
+patch -N -p1 < ${SCRIPT_PATH}/0008-ntfs-retry-writeback-cluster-allocation-on-ENOMEM.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs writeback patch."; exit 1; }
+
+echo "Patching ntfs deletion of Win32 names without DOS name..."
+patch -N -p1 < ${SCRIPT_PATH}/0009-ntfs-delete-win32-names-without-dos-name.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs Win32 name deletion patch."; exit 1; }
 
 echo "Patching missing firmware..."
 # fixed in 7.2.x but let's keep the fix for compatibility with old kernels just in case
@@ -193,8 +212,21 @@ sed -i "s|le32_encode_bits(cmd->src, RTW89_H2C_CMD_OFLD_W0_SRC)|le32_encode_bits
 echo "Building vmlinuz (this may take a while)..."
 sed -i "s|select DEBUG_KERNEL||g" init/Kconfig # this allows CONFIG_DEBUG_KERNEL to be disabled
 make olddefconfig > /dev/null 2>&1 || { echo "Failed to update kernel config."; exit 1; }
+if [ ${GCC:-no} != "yes" ]; then
+	scripts/config -d LTO_NONE -d LTO_CLANG_THIN -e LTO_CLANG_FULL
+	if [ ${AFDO:-yes} = "train" ]; then
+		scripts/config -e AUTOFDO_CLANG -d RANDOMIZE_BASE
+	elif [ ${AFDO:-yes} = "yes" ] && [ -f ${SCRIPT_PATH}/kernel.afdo ]; then
+		scripts/config -e AUTOFDO_CLANG
+		EXTRA_FLAGS="${EXTRA_FLAGS} CLANG_AUTOFDO_PROFILE=${SCRIPT_PATH}/kernel.afdo"
+	fi
+	make ${EXTRA_FLAGS} olddefconfig > /dev/null 2>&1 || { echo "Failed to update kernel config."; exit 1; }
+fi
 make -j${NUMBER_THREADS} LDFLAGS_MODULE="$LINK_PARAMS" KCFLAGS="$BUILD_PARAMS" ${EXTRA_FLAGS} || { echo "Failed to build kernel."; exit 1; }
 cp -f arch/x86/boot/bzImage $MODULE_PATH/vmlinuz
+if [ ${AFDO:-yes} = "train" ]; then
+	cp -f vmlinux ${SCRIPT_PATH}/vmlinux-fdo-train || { echo "Failed to keep vmlinux for training."; exit 1; }
+fi
 
 echo "Installing modules..."
 make -j${NUMBER_THREADS} INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH=../ modules_install > /dev/null 2>&1 || { echo "Failed to install kernel modules."; exit 1; }
@@ -275,6 +307,7 @@ rm "$hash_list"
 cd $MODULE_PATH || exit 1
 
 build_date=$(date +%Y%m%d)
+[ ${AFDO:-yes} = "train" ] && build_date="${build_date}-fdo-train"
 
 echo "Creating kernel xzm module..."
 mkdir -p ${MODULE_PATH}/${MODULE_NAME}

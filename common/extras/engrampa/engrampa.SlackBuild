@@ -20,10 +20,14 @@ VERSION=${info#* }
 tar xf $PRGNAM-$VERSION.tar.?z
 cd $PRGNAM-$VERSION
 
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
+
 sed -i "s|subdir('help')|#subdir('help')|g" meson.build
 
 mkdir meson-build && cd meson-build
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
+CFLAGS="$GCC_CFLAGS" \
 meson setup \
 	--buildtype=release \
 	--libdir=/usr/lib${SYSTEM_BITS} \

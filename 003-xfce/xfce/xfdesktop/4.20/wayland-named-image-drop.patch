@@ -1,0 +1,205 @@
+Accept image drops from Chromium-based browsers on Wayland, which offer the
+image only as application/octet-stream;name="<file>", and save it under that name.
+
+diff --git a/src/xfdesktop-file-icon-manager.c b/src/xfdesktop-file-icon-manager.c
+index ee7a63c3..1ebeab5f 100644
+--- a/src/xfdesktop-file-icon-manager.c
++++ b/src/xfdesktop-file-icon-manager.c
+@@ -95,6 +95,7 @@
+ #define XDND_DIRECT_SAVE0_NAME "XdndDirectSave0"
+ #define APPLICATION_OCTET_STREAM_NAME "application/octet-stream"
+ #define NETSCAPE_URL_NAME "_NETSCAPE_URL"
++#define NAMED_DROP_TARGET_KEY "xfdesktop-named-drop-target"
+ 
+ struct _XfdesktopFileIconManager
+ {
+@@ -3016,6 +3017,63 @@ handle_drag_highlight(XfdesktopIconView *icon_view, gint x, gint y, GdkDragActio
+     }
+ }
+ 
++static gchar *
++named_octet_stream_filename(GdkAtom target) {
++    static const gchar prefix[] = APPLICATION_OCTET_STREAM_NAME ";name=\"";
++    gchar *type = gdk_atom_name(target);
++    gsize length = strlen(type);
++    gchar *filename = NULL;
++
++    if (length > sizeof(prefix) && g_str_has_prefix(type, prefix) && type[length - 1] == '"') {
++        type[length - 1] = '\0';
++        filename = g_strcompress(type + sizeof(prefix) - 1);
++    }
++    g_free(type);
++
++    if (filename != NULL
++        && (filename[0] == '\0'
++            || strchr(filename, G_DIR_SEPARATOR) != NULL
++            || g_strcmp0(filename, ".") == 0
++            || g_strcmp0(filename, "..") == 0))
++    {
++        g_clear_pointer(&filename, g_free);
++    }
++
++    return filename;
++}
++
++static GdkAtom
++named_drop_target(GtkWidget *icon_view) {
++    return GDK_POINTER_TO_ATOM(g_object_get_data(G_OBJECT(icon_view), NAMED_DROP_TARGET_KEY));
++}
++
++static gboolean
++is_named_drop_target(GtkWidget *icon_view, GdkAtom target) {
++    return target != GDK_NONE && target == named_drop_target(icon_view);
++}
++
++static GdkAtom
++find_drop_target(GtkWidget *icon_view, GdkDragContext *context, GtkTargetList *targets) {
++    GdkAtom target = gtk_drag_dest_find_target(icon_view, context, targets);
++    if (target != GDK_NONE && target != gdk_atom_intern_static_string(APPLICATION_OCTET_STREAM_NAME)) {
++        return target;
++    }
++
++    for (GList *l = gdk_drag_context_list_targets(context); l != NULL; l = l->next) {
++        GdkAtom named = GDK_POINTER_TO_ATOM(l->data);
++        gchar *filename = named_octet_stream_filename(named);
++        if (filename != NULL) {
++            g_free(filename);
++            gtk_target_list_remove(targets, named_drop_target(icon_view));
++            gtk_target_list_add(targets, named, 0, TARGET_APPLICATION_OCTET_STREAM);
++            g_object_set_data(G_OBJECT(icon_view), NAMED_DROP_TARGET_KEY, GDK_ATOM_TO_POINTER(named));
++            return named;
++        }
++    }
++
++    return target;
++}
++
+ static gboolean
+ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+                                         GdkDragContext *context,
+@@ -3029,7 +3087,7 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+     mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
+ 
+     GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
+-    GdkAtom target = gtk_drag_dest_find_target(icon_view, context, targets);
++    GdkAtom target = find_drop_target(icon_view, context, targets);
+ 
+     if (mdata->fmanager->icon_on_drop_dest == NULL) {
+         // Drag is outside any drop area (e.g. margin around the icon view).
+@@ -3052,7 +3110,8 @@ xfdesktop_file_icon_manager_drag_motion(GtkWidget *icon_view,
+             if (icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
+                 GdkDragAction action;
+                 if (target == gdk_atom_intern_static_string(XDND_DIRECT_SAVE0_NAME)
+-                    || target == gdk_atom_intern_static_string(APPLICATION_OCTET_STREAM_NAME))
++                    || target == gdk_atom_intern_static_string(APPLICATION_OCTET_STREAM_NAME)
++                    || is_named_drop_target(icon_view, target))
+                 {
+                     // Direct save is more or less a "copy" of the data.
+                     action = GDK_ACTION_COPY;
+@@ -3122,6 +3181,9 @@ fetch_xds_property(GdkDragContext *context, GdkAtom *out_actual_type) {
+ 
+ static void
+ update_xds_property(GdkDragContext *context, GdkAtom type, const gchar *value) {
++    if (gdk_drag_context_get_source_window(context) == NULL) {
++        return;
++    }
+     gdk_property_change(gdk_drag_context_get_source_window(context),
+                         gdk_atom_intern_static_string(XDND_DIRECT_SAVE0_NAME),
+                         type,
+@@ -3550,6 +3612,47 @@ xfdesktop_file_icon_manager_drag_data_received(GtkWidget *icon_view,
+     }
+ }
+ 
++static void
++set_save_destination(MonitorData *mdata, const gchar *filename, gint x, gint y) {
++    GFile *file = xfdesktop_file_icon_peek_file(mdata->fmanager->icon_on_drop_dest);
++
++    GFile *save_file = g_file_get_child(file, filename);
++    g_clear_object(&mdata->fmanager->xdnd_direct_save_destination);
++    mdata->fmanager->xdnd_direct_save_destination = xfdesktop_file_utils_next_new_file_name(save_file);
++    g_object_unref(save_file);
++
++    if (mdata->fmanager->icon_on_drop_dest == mdata->fmanager->desktop_icon) {
++        gint drop_row, drop_col;
++        XfdesktopIconView *icon_view = xfdesktop_icon_view_holder_get_icon_view(mdata->holder);
++        if (xfdesktop_icon_view_widget_coords_to_slot_coords(icon_view, x, y, &drop_row, &drop_col)) {
++            DBG("adding pending new file '%s' at (%d, %d)",
++                g_file_peek_path(mdata->fmanager->xdnd_direct_save_destination),
++                drop_row, drop_col);
++            xfdesktop_icon_position_configs_set_icon_position(mdata->fmanager->position_configs,
++                                                              mdata->position_config,
++                                                              g_file_peek_path(mdata->fmanager->xdnd_direct_save_destination),
++                                                              drop_row,
++                                                              drop_col,
++                                                              0);
++        }
++    }
++}
++
++static gboolean
++handle_named_octet_stream_drop(MonitorData *mdata, GdkAtom target, gint x, gint y) {
++    if (!icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
++        return FALSE;
++    }
++
++    gchar *filename = named_octet_stream_filename(target);
++    if (filename == NULL) {
++        return FALSE;
++    }
++    set_save_destination(mdata, filename, x, y);
++    g_free(filename);
++    return TRUE;
++}
++
+ static gboolean
+ handle_xdnd_direct_save_drop(MonitorData *mdata, GdkDragContext *context, gint x, gint y) {
+     if (!icon_is_writable_directory(mdata->fmanager->icon_on_drop_dest)) {
+@@ -3563,27 +3666,7 @@ handle_xdnd_direct_save_drop(MonitorData *mdata, GdkDragContext *context, gint x
+             // TODO: check charset
+ 
+             if (strchr(filename, G_DIR_SEPARATOR) == NULL) {
+-                GFile *file = xfdesktop_file_icon_peek_file(mdata->fmanager->icon_on_drop_dest);
+-
+-                GFile *save_file = g_file_get_child(file, filename);
+-                mdata->fmanager->xdnd_direct_save_destination = xfdesktop_file_utils_next_new_file_name(save_file);
+-                g_object_unref(save_file);
+-
+-                if (mdata->fmanager->icon_on_drop_dest == mdata->fmanager->desktop_icon) {
+-                    gint drop_row, drop_col;
+-                    XfdesktopIconView *icon_view = xfdesktop_icon_view_holder_get_icon_view(mdata->holder);
+-                    if (xfdesktop_icon_view_widget_coords_to_slot_coords(icon_view, x, y, &drop_row, &drop_col)) {
+-                        DBG("adding pending new file '%s' at (%d, %d)",
+-                            g_file_peek_path(mdata->fmanager->xdnd_direct_save_destination),
+-                            drop_row, drop_col);
+-                        xfdesktop_icon_position_configs_set_icon_position(mdata->fmanager->position_configs,
+-                                                                          mdata->position_config,
+-                                                                          g_file_peek_path(mdata->fmanager->xdnd_direct_save_destination),
+-                                                                          drop_row,
+-                                                                          drop_col,
+-                                                                          0);
+-                    }
+-                }
++                set_save_destination(mdata, filename, x, y);
+ 
+                 gchar *uri = g_file_get_uri(mdata->fmanager->xdnd_direct_save_destination);
+                 update_xds_property(context, actual_type, uri);
+@@ -3613,7 +3696,7 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+     mdata->fmanager->icon_on_drop_dest = determine_icon_on_drop_dest(mdata, x, y);
+ 
+     GtkTargetList *targets = xfdesktop_icon_view_get_drag_dest_targets(XFDESKTOP_ICON_VIEW(icon_view));
+-    GdkAtom target = gtk_drag_dest_find_target(icon_view, context, targets);
++    GdkAtom target = find_drop_target(icon_view, context, targets);
+ 
+ #ifdef DEBUG_TRACE
+     gchar *target_name = gdk_atom_name(target);
+@@ -3644,6 +3727,10 @@ xfdesktop_file_icon_manager_drag_drop(GtkWidget *icon_view,
+             && !handle_xdnd_direct_save_drop(mdata, context, x, y))
+         {
+             return FALSE;
++        } else if (is_named_drop_target(icon_view, target)
++                   && !handle_named_octet_stream_drop(mdata, target, x, y))
++        {
++            return FALSE;
+         } else {
+             gtk_drag_get_data(icon_view, context, target, time_);
+             return TRUE;

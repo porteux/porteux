@@ -20,13 +20,14 @@ VERSION=${info#* }
 tar xf mate-utils-$VERSION.tar.?z
 cd mate-utils-$VERSION
 
-patch -p1 < $CWD/configure.ac.patch
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
 
 sed -i 's|baobab||g' ./Makefile.am
 sed -i 's|mate-dictionary||g' ./Makefile.am
 sed -i 's|mate-screenshot||g' ./Makefile.am
 sed -i 's|logview||g' ./Makefile.am
-sed -i 's|yelp-build|ls|g' autogen.sh
 sed -i 's|dnl yelp-tools stuff||g' configure.ac
 sed -i 's|YELP_HELP_INIT||g' configure.ac
 sed -i 's| help||g' gsearchtool/Makefile.am
@@ -34,8 +35,13 @@ sed -i 's|readable_size = g_format_size (g_file_info_get_size (file_info))|reada
 sed -i 's|g_settings_get_boolean (gsearch->mate_desktop_interface_settings, "enable-animations")|TRUE|g' gsearchtool/src/gsearchtool.c
 sed -i '/mate_desktop_interface_settings = g_settings_new ("org.mate.interface")/d' gsearchtool/src/gsearchtool.c
 
-CFLAGS="$GCC_CFLAGS -ffat-lto-objects" \
-./autogen.sh \
+autoreconf -fi
+
+AR=gcc-ar \
+NM=gcc-nm \
+RANLIB=gcc-ranlib \
+CFLAGS="$GCC_CFLAGS" \
+./configure \
 	--prefix=/usr \
 	--libdir=/usr/lib${SYSTEM_BITS} \
 	--sysconfdir=/etc \

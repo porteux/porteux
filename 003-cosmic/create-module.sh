@@ -13,6 +13,12 @@ source "$BUILDER_UTILS_PATH/latest-from-github.sh"
 
 elevate_if_needed "$0" "$@"
 
+LATEST_VERSION=$(get_latest_version_tag_from_github pop-os cosmic-epoch)
+LATEST_VERSION=${LATEST_VERSION#epoch-}
+[ "$LATEST_VERSION" ] || { echo "Error: could not detect COSMIC version." >&2; exit 1; }
+echo -e "Building COSMIC ${LATEST_VERSION} based on Slackware ${SLACKWARE_VERSION} ${ARCH}...\n"
+MODULE_NAME="$MODULE_NAME-${LATEST_VERSION}"
+
 ### create module folder
 
 mkdir -p $MODULE_PATH/packages > /dev/null 2>&1
@@ -21,6 +27,9 @@ cd $MODULE_PATH || exit 1
 ### download packages from slackware repository
 
 bash $SCRIPT_PATH/download-packages.sh || exit 1
+
+# required by audacious-plugins
+installpkg $MODULE_PATH/packages/libdbusmenu*.txz || exit 1
 
 ### packages outside slackware repository
 
@@ -51,7 +60,7 @@ rm $MODULE_PATH/packages/dart-sass*.txz
 installpkg $MODULE_PATH/packages/libhandy*.txz || exit 1
 
 current_package=file-roller
-bash $SCRIPT_PATH/../common/extras/${current_package}/${current_package}.SlackBuild || exit 1
+bash $SCRIPT_PATH/extras/${current_package}/${current_package}.SlackBuild || exit 1
 rm -fr "${MODULE_PATH:?}/${current_package}" && cd "$MODULE_PATH" || exit 1
 
 # required from now on
@@ -125,6 +134,13 @@ strip_package iso-codes \
 	usr/share/iso-codes/json/iso_639-2.json \
 	usr/share/iso-codes/json/iso_639-3.json
 
+strip_package leptonica \
+	usr/lib${SYSTEM_BITS}/libleptonica.so*
+
+strip_package tesseract \
+	usr/lib${SYSTEM_BITS}/libtesseract.so* \
+	usr/share/tessdata
+
 ### fake root
 
 install_packages
@@ -146,7 +162,7 @@ copy_to_multilanguage
 cd $MODULE_PATH/packages/ || exit 1
 
 {
-rm -fr usr/bin
+rm usr/lib${SYSTEM_BITS}/libdbusmenu-gtk.*
 } >/dev/null 2>&1
 
 strip_clean
