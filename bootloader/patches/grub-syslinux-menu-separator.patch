@@ -1,0 +1,209 @@
+Support syslinux MENU SEPARATOR: adds menuentry --separator, a blank row the cursor skips.
+
+--- a/grub-core/commands/menuentry.c
++++ b/grub-core/commands/menuentry.c
+@@ -45,6 +45,8 @@ static const struct grub_arg_option opti
+      0, ARG_TYPE_NONE},
+     {"hidden", 0, 0, N_("Do not show this entry, only boot it with its hotkey."),
+      0, ARG_TYPE_NONE},
++    {"separator", 0, 0, N_("Show this entry as a separator that cannot be selected."),
++     0, ARG_TYPE_NONE},
+     {0, 0, 0, 0, 0, 0}
+   };
+ 
+@@ -237,6 +239,19 @@ grub_normal_add_menu_entry (int argc, co
+   return grub_errno;
+ }
+ 
++static void
++apply_entry_flags (grub_extcmd_context_t ctxt, grub_err_t r)
++{
++  grub_menu_t menu = grub_env_get_menu ();
++
++  if (r != GRUB_ERR_NONE)
++    return;
++  if (ctxt->state[7].set)
++    grub_menu_get_entry (menu, menu->size - 1)->separator = 1;
++  if (ctxt->state[6].set)
++    menu->size--;
++}
++
+ static grub_err_t
+ grub_cmd_menuentry (grub_extcmd_context_t ctxt, int argc, char **args)
+ {
+@@ -276,8 +291,7 @@ grub_cmd_menuentry (grub_extcmd_context_
+ 				      ctxt->state[3].arg,
+ 				      ctxt->extcmd->cmd->name[0] == 's',
+ 				      NULL);
+-      if (r == GRUB_ERR_NONE && ctxt->state[6].set)
+-	grub_env_get_menu ()->size--;
++      apply_entry_flags (ctxt, r);
+       return r;
+     }
+ 
+@@ -293,8 +307,7 @@ grub_cmd_menuentry (grub_extcmd_context_
+ 				  users,
+ 				  ctxt->state[2].arg, 0, src + 1,
+ 				  ctxt->extcmd->cmd->name[0] == 's', NULL);
+-  if (r == GRUB_ERR_NONE && ctxt->state[6].set)
+-    grub_env_get_menu ()->size--;
++  apply_entry_flags (ctxt, r);
+ 
+   src[len - 1] = ch;
+   args[argc - 1] = src;
+--- a/grub-core/lib/syslinux_parse.c
++++ b/grub-core/lib/syslinux_parse.c
+@@ -50,6 +50,7 @@ struct syslinux_menuentry
+   grub_size_t commentslen;
+   char hotkey;
+   int make_default;
++  int separator;
+   struct syslinux_say *say;
+ 
+   enum { KERNEL_NO_KERNEL, KERNEL_LINUX, KERNEL_CHAINLOADER,
+@@ -197,6 +198,19 @@ label (const char *line, struct syslinux
+ }
+ 
+ static grub_err_t
++cmd_menuseparator (const char *line __attribute__ ((unused)),
++		   struct syslinux_menu *menu)
++{
++  grub_err_t err;
++
++  err = label ("", menu);
++  if (err == GRUB_ERR_NONE)
++    menu->entries->separator = 1;
++
++  return err;
++}
++
++static grub_err_t
+ kernel (const char *line, struct syslinux_menu *menu)
+ {
+   const char *end = line + grub_strlen (line);
+@@ -584,7 +598,7 @@ struct
+   {"menu", "label", cmd_extlabel},
+   /* FIXME: MENU LABEL not supported.  */
+   /* FIXME: MENU HIDDEN not supported.  */
+-  /* FIXME: MENU SEPARATOR not supported.  */
++  {"menu", "separator", cmd_menuseparator},
+   /* FIXME: MENU INDENT not supported.  */
+   /* FIXME: MENU DISABLE not supported.  */
+   /* FIXME: MENU HIDE not supported.  */
+@@ -1550,6 +1564,12 @@ config_file (struct output_buffer *outbu
+ 	}
+       for (curentry = lentry; curentry; curentry = curentry->prev)
+ 	{
++	  if (curentry->separator)
++	    {
++	      print_string ("menuentry '' --separator {\n  true\n}\n");
++	      continue;
++	    }
++
+ 	  print_string ("menuentry ");
+ 	  err = print_escaped (outbuf,
+ 			       curentry->extlabel ? : curentry->label, NULL);
+--- a/grub-core/normal/menu.c
++++ b/grub-core/normal/menu.c
+@@ -96,12 +96,30 @@ get_entry_index_by_hotkey (grub_menu_t m
+ 
+   for (i = 0, entry = menu->entry_list; entry;
+        i++, entry = entry->next)
+-    if (entry->hotkey == hotkey)
++    if (entry->hotkey == hotkey && ! entry->separator)
+       return i;
+ 
+   return -1;
+ }
+ 
++static int
++find_selectable_entry (grub_menu_t menu, int index, int step, int fallback)
++{
++  for (; index >= 0 && index < menu->size; index += step)
++    if (! grub_menu_get_entry (menu, index)->separator)
++      return index;
++
++  return fallback;
++}
++
++static int
++nearest_selectable_entry (grub_menu_t menu, int index, int step)
++{
++  int found = find_selectable_entry (menu, index, step, -1);
++
++  return found >= 0 ? found : find_selectable_entry (menu, index, -step, index);
++}
++
+ /* Return the timeout style.  If the variable "timeout_style" is not set or
+    invalid, default to TIMEOUT_STYLE_MENU.  */
+ static enum timeout_style
+@@ -590,6 +608,8 @@ run_menu (grub_menu_t menu, int nested,
+   if (default_entry < 0 || default_entry >= menu->size)
+     default_entry = 0;
+ 
++  default_entry = nearest_selectable_entry (menu, default_entry, 1);
++
+   timeout = grub_menu_get_timeout ();
+   if (timeout < 0)
+     /* If there is no timeout, the "countdown" and "hidden" styles result in
+@@ -719,29 +739,27 @@ run_menu (grub_menu_t menu, int nested,
+ 	    {
+ 	    case GRUB_TERM_KEY_HOME:
+ 	    case GRUB_TERM_CTRL | 'a':
+-	      current_entry = 0;
++	      current_entry = nearest_selectable_entry (menu, 0, 1);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+ 	    case GRUB_TERM_KEY_END:
+ 	    case GRUB_TERM_CTRL | 'e':
+-	      current_entry = menu->size - 1;
++	      current_entry = nearest_selectable_entry (menu, menu->size - 1, -1);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+ 	    case GRUB_TERM_KEY_UP:
+ 	    case GRUB_TERM_CTRL | 'p':
+ 	    case '^':
+-	      if (current_entry > 0)
+-		current_entry--;
++	      current_entry = find_selectable_entry (menu, current_entry - 1, -1, current_entry);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+ 	    case GRUB_TERM_CTRL | 'n':
+ 	    case GRUB_TERM_KEY_DOWN:
+ 	    case 'v':
+-	      if (current_entry < menu->size - 1)
+-		current_entry++;
++	      current_entry = find_selectable_entry (menu, current_entry + 1, 1, current_entry);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+@@ -751,6 +769,7 @@ run_menu (grub_menu_t menu, int nested,
+ 		current_entry = 0;
+ 	      else
+ 		current_entry -= GRUB_MENU_PAGE_SIZE;
++	      current_entry = nearest_selectable_entry (menu, current_entry, -1);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+@@ -758,6 +777,7 @@ run_menu (grub_menu_t menu, int nested,
+ 	    case GRUB_TERM_KEY_NPAGE:
+ 	      if (grub_add (current_entry, GRUB_MENU_PAGE_SIZE, &current_entry) || current_entry >= menu->size)
+ 		current_entry = menu->size - 1;
++	      current_entry = nearest_selectable_entry (menu, current_entry, 1);
+ 	      menu_set_chosen_entry (current_entry);
+ 	      break;
+ 
+--- a/include/grub/menu.h
++++ b/include/grub/menu.h
+@@ -72,6 +72,8 @@ struct grub_menu_entry
+ 
+   int submenu;
+ 
++  int separator;
++
+   /* The next element.  */
+   struct grub_menu_entry *next;
+ 

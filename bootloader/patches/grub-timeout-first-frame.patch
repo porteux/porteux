@@ -1,0 +1,23 @@
+Set the timeout components before the first menu frame, so the theme's countdown cover shows at once instead of flashing the menu.
+
+--- a/grub-core/gfxmenu/view.c
++++ b/grub-core/gfxmenu/view.c
+@@ -342,6 +342,8 @@ grub_gfxmenu_view_redraw (grub_gfxmenu_v
+ void
+ grub_gfxmenu_view_draw (grub_gfxmenu_view_t view)
+ {
++  int timeout;
++
+   init_terminal (view);
+ 
+   init_background (view);
+@@ -358,6 +360,9 @@ grub_gfxmenu_view_draw (grub_gfxmenu_vie
+ 
+   refresh_menu_components (view);
+   update_menu_components (view);
++  timeout = grub_menu_get_timeout ();
++  if (timeout > 0)
++    update_timeouts (1, -timeout, -timeout, 0);
+ 
+   grub_video_set_area_status (GRUB_VIDEO_AREA_DISABLED);
+   grub_gfxmenu_view_redraw (view, &view->screen);
