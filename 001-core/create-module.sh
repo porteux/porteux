@@ -69,14 +69,6 @@ bash $SCRIPT_PATH/extras/${package}/${package}.SlackBuild || exit 1
 find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
 done
 
-# common extras
-for package in \
-	gcc15-compat \
-; do
-bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
-find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
-done
-
 ## packages that require specific stripping
 
 strip_package avahi \

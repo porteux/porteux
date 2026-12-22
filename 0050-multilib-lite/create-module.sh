@@ -80,15 +80,6 @@ strip_package vulkan-sdk \
 	usr/lib/libSPIRV-Tools.so* \
 	usr/lib/libvulkan.so*
 
-### common extras
-
-for package in \
-	gcc15-compat \
-; do
-bash $SCRIPT_PATH/../common/extras/${package}/${package}.SlackBuild || exit 1
-find $MODULE_PATH -mindepth 1 -maxdepth 1 ! \( -name "packages" \) -exec rm -rf '{}' \; 2>/dev/null
-done
-
 ### fake root
 
 install_packages
