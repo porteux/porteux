@@ -12,7 +12,7 @@ list_files_to_strip() {
 }
 
 strip_files() {
-	xargs -d '\n' -r strip "$@" -R '.comment*' -R .note -R .note.ABI-tag -R .note.gnu.build-id -R .note.gnu.gold-version -R .note.GNU-stack 2> /dev/null
+	xargs -d '\n' -r strip "$@" -R '.comment*' 2> /dev/null
 }
 
 strip_clean() {
@@ -118,8 +118,10 @@ strip_clean() {
 }
 
 strip_hard_exec() {
-	list_files_to_strip 'ELF.*executable.*dynamically linked' "$@" | strip_files --strip-all --strip-section-headers -R '.eh_frame*'
-	list_files_to_strip 'ELF.*executable.*static' "$@" | strip_files --strip-all --strip-section-headers -R '.eh_frame*' -R .note.gnu.property
+	local notes=(-R .note -R .note.ABI-tag -R .note.gnu.build-id -R .note.gnu.gold-version -R .note.GNU-stack)
+
+	list_files_to_strip 'ELF.*executable.*dynamically linked' "$@" | strip_files --strip-all --strip-section-headers -R '.eh_frame*' "${notes[@]}"
+	list_files_to_strip 'ELF.*executable.*static' "$@" | strip_files --strip-all --strip-section-headers -R '.eh_frame*' "${notes[@]}" -R .note.gnu.property
 }
 
 strip_hard_all() {
