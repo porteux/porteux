@@ -9,6 +9,7 @@ PACKAGES="aaa_base aaa_libraries glibc bash coreutils sed grep binutils elfutils
 	adwaita-icon-theme hicolor-icon-theme"
 
 SCRIPT_PATH="$(dirname "$(readlink -f "$0")")"
+INSTALLER_PATH="$(dirname "$SCRIPT_PATH")"
 export PATH="$PATH:/sbin:/usr/sbin"
 
 for tool in curl installpkg unshare; do
@@ -17,10 +18,10 @@ done
 
 [ "$INSIDE_NAMESPACE" ] || INSIDE_NAMESPACE=1 exec unshare -rm "$(readlink -f "$0")" "$@"
 
-BUILD_PATH="$(mktemp -d -p "$SCRIPT_PATH")"
+BUILD_PATH="$(mktemp -d -p "$INSTALLER_PATH")"
 ROOT_PATH="$BUILD_PATH/root"
 trap 'rm -rf --one-file-system "$BUILD_PATH"' EXIT
-mkdir -p "$ROOT_PATH/build" "$BUILD_PATH/packages"
+mkdir -p "$ROOT_PATH/build/common" "$ROOT_PATH/build/linux" "$BUILD_PATH/packages"
 mount -t tmpfs none /run/lock || exit 1
 
 cd "$BUILD_PATH" || exit 1
@@ -41,15 +42,18 @@ done
 echo
 
 cp /etc/resolv.conf "$ROOT_PATH/etc/" || exit 1
-cp "$SCRIPT_PATH/porteux-installer.py" "$ROOT_PATH/build/" || exit 1
+cp "$INSTALLER_PATH"/common/*.py "$ROOT_PATH/build/common/" || exit 1
+cp "$SCRIPT_PATH"/*.py "$ROOT_PATH/build/linux/" || exit 1
 
 cat > "$ROOT_PATH/build/porteux-installer.spec" <<EOF
 a = Analysis(
-    ["/build/porteux-installer.py"],
+    ["/build/linux/startup.py"],
+    pathex=["/build"],
+    excludes=["windows"],
     hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US", "pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja"], "module-versions": {"Gtk": "3.0"}}},
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="porteux-installer", strip=True, upx=False, console=False)
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="linux-installer", strip=True, upx=False, console=False)
 EOF
 
 cat > "$ROOT_PATH/build/build.sh" <<EOF
@@ -63,7 +67,7 @@ EOF
 echo "Creating binary..."
 unshare -m sh -c 'mount --rbind /dev "$1/dev" && mount --rbind /proc "$1/proc" && exec chroot "$1" /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/tmp LANG=C.UTF-8 /bin/bash /build/build.sh' sh "$ROOT_PATH" || exit 1
 
-cp "$ROOT_PATH/build/dist/porteux-installer" "$SCRIPT_PATH/" || exit 1
-chmod 755 "$SCRIPT_PATH/porteux-installer"
+cp "$ROOT_PATH/build/dist/linux-installer" "$INSTALLER_PATH/" || exit 1
+chmod 755 "$INSTALLER_PATH/linux-installer"
 
-echo "Finished successfully: $SCRIPT_PATH/porteux-installer"
+echo "Finished successfully: $INSTALLER_PATH/linux-installer"
