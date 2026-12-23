@@ -7,7 +7,7 @@ PACKAGES="python python-gobject gtk3 adwaita-icon-theme pyinstaller zstd"
 SCRIPT_PATH="$(dirname "$(readlink -f "$0")")"
 INSTALLER_PATH="$(dirname "$SCRIPT_PATH")"
 
-for tool in curl tar zstd wine wineserver; do
+for tool in curl tar zstd python3 wine wineserver; do
 	command -v $tool > /dev/null 2>&1 || { echo "Required tool not found: $tool"; exit 1; }
 done
 
@@ -57,6 +57,22 @@ for file in $files; do
 done
 echo
 
+python3 - "$INSTALLER_PATH/common/icon.svg" icon.ico <<'EOF' || { echo "Failed to create the icon."; exit 1; }
+import struct, sys
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+sizes = (16, 24, 32, 48, 64, 128, 256)
+images = [GdkPixbuf.Pixbuf.new_from_file_at_size(sys.argv[1], size, size).save_to_bufferv("png", [], [])[1] for size in sizes]
+offset = 6 + 16 * len(images)
+entries = b""
+for size, image in zip(sizes, images):
+    entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(image), offset)
+    offset += len(image)
+with open(sys.argv[2], "wb") as f:
+    f.write(struct.pack("<HHH", 0, 1, len(images)) + entries + b"".join(images))
+EOF
+
 cat > porteux-installer.spec <<EOF
 a = Analysis(
     ["Z:$INSTALLER_PATH/windows/startup.py"],
@@ -66,7 +82,7 @@ a = Analysis(
     hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US", "pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja"], "module-versions": {"Gtk": "3.0"}}},
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="windows-installer", upx=False, console=False, uac_admin=True)
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="windows-installer", icon="Z:$BUILD_PATH/icon.ico", upx=False, console=False, uac_admin=True)
 EOF
 
 echo "Creating binary..."

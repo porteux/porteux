@@ -12,7 +12,7 @@ SCRIPT_PATH="$(dirname "$(readlink -f "$0")")"
 INSTALLER_PATH="$(dirname "$SCRIPT_PATH")"
 export PATH="$PATH:/sbin:/usr/sbin"
 
-for tool in curl installpkg unshare; do
+for tool in curl installpkg unshare python3; do
 	command -v $tool > /dev/null 2>&1 || { echo "Required tool not found: $tool"; exit 1; }
 done
 
@@ -44,11 +44,13 @@ echo
 cp /etc/resolv.conf "$ROOT_PATH/etc/" || exit 1
 cp "$INSTALLER_PATH"/common/*.py "$ROOT_PATH/build/common/" || exit 1
 cp "$SCRIPT_PATH"/*.py "$ROOT_PATH/build/linux/" || exit 1
+python3 -c 'import sys, gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf; GdkPixbuf.Pixbuf.new_from_file_at_size(sys.argv[1], 256, 256).savev(sys.argv[2], "png", [], [])' "$INSTALLER_PATH/common/icon.svg" "$ROOT_PATH/build/common/icon.png" || { echo "Failed to create the icon."; exit 1; }
 
 cat > "$ROOT_PATH/build/porteux-installer.spec" <<EOF
 a = Analysis(
     ["/build/linux/startup.py"],
     pathex=["/build"],
+    datas=[("/build/common/icon.png", "common")],
     excludes=["windows"],
     hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US", "pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja"], "module-versions": {"Gtk": "3.0"}}},
 )

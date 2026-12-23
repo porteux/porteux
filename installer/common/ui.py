@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import os
 import platform
@@ -42,6 +43,11 @@ class Installer(Gtk.Window):
 
     def __init__(self, initial_source):
         super().__init__(title=tr("PorteuX Installer"))
+        folder = os.path.dirname(os.path.abspath(__file__))
+        icon = next((p for p in (os.path.join(folder, n) for n in ("icon.png", "icon.svg")) if os.path.isfile(p)), None)
+        if icon:
+            with contextlib.suppress(GLib.Error):
+                Gtk.Window.set_default_icon_from_file(icon)
         self.set_border_width(16)
         self.set_default_size(533, -1)
         self.source = None
