@@ -36,7 +36,7 @@ meson setup \
 	--libexecdir=/usr/libexec \
 	--sysconfdir=/etc \
 	--localstatedir=/var \
-	-Dintrospection=false \
+	-Dintrospection=true \
 	-Dvala=disabled \
 	-Dgtk-doc=false
 

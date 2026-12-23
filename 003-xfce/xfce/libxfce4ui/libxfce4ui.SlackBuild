@@ -36,7 +36,7 @@ if [ -f meson.build ]; then
 		--sysconfdir=/etc \
 		--localstatedir=/var \
 		-Dgtk-doc=false \
-		-Dintrospection=false \
+		-Dintrospection=true \
 		-Dvala=disabled \
 		-Dmanual-website=false
 
@@ -52,7 +52,7 @@ else
 		--sysconfdir=/etc \
 		--disable-static \
 		--disable-debug \
-		--disable-introspection \
+		--enable-introspection \
 		--build=$ARCH-porteux-linux
 
 	make -j${NUMBER_THREADS} install-strip DESTDIR=$PKG
