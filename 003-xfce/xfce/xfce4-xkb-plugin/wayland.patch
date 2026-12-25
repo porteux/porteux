@@ -5,8 +5,8 @@ Also finds the keyboard settings dialog under its xfce4-settings 4.21 name.
 Redraws the whole button on layout change (queue_draw_area used window coordinates).
 
 diff -ruN a/meson.build b/meson.build
---- a/meson.build	2025-05-20 11:04:26.000000000 +0200
-+++ b/meson.build	2026-12-08 17:48:43.965290523 +0100
+--- a/meson.build	2026-12-23 13:54:30.000000000 +0100
++++ b/meson.build	2026-12-25 23:26:35.055054958 +0100
 @@ -38,6 +38,7 @@
  libxklavier = dependency('libxklavier', version: dependency_versions['libxklavier'])
  librsvg = dependency('librsvg-2.0', version: dependency_versions['librsvg'])
@@ -16,8 +16,8 @@ diff -ruN a/meson.build b/meson.build
  
  feature_cflags = []
 diff -ruN a/panel-plugin/meson.build b/panel-plugin/meson.build
---- a/panel-plugin/meson.build	2025-05-20 11:04:26.000000000 +0200
-+++ b/panel-plugin/meson.build	2026-12-08 17:48:43.965335778 +0100
+--- a/panel-plugin/meson.build	2026-12-23 13:54:30.000000000 +0100
++++ b/panel-plugin/meson.build	2026-12-25 23:26:35.055329283 +0100
 @@ -44,6 +44,7 @@
      libxklavier,
      x11,
@@ -27,9 +27,9 @@ diff -ruN a/panel-plugin/meson.build b/panel-plugin/meson.build
    install: true,
    install_dir: get_option('prefix') / get_option('libdir') / plugin_install_subdir,
 diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
---- a/panel-plugin/xkb-keyboard.c	2025-05-20 11:04:26.000000000 +0200
-+++ b/panel-plugin/xkb-keyboard.c	2026-12-08 17:48:57.006132945 +0100
-@@ -34,6 +34,8 @@
+--- a/panel-plugin/xkb-keyboard.c	2026-12-23 13:54:30.000000000 +0100
++++ b/panel-plugin/xkb-keyboard.c	2026-12-25 23:29:04.270431662 +0100
+@@ -30,6 +30,8 @@
  #include <libxklavier/xklavier.h>
  #include <libwnck/libwnck.h>
  #include <librsvg/rsvg.h>
@@ -38,7 +38,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  
  typedef struct
  {
-@@ -62,6 +64,8 @@
+@@ -53,6 +55,8 @@
    XkbXfconf           *config;
    WnckScreen          *wnck_screen;
  
@@ -47,7 +47,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    guint                config_timeout_id;
  
    XkbGroupData        *group_data;
-@@ -153,6 +157,8 @@
+@@ -144,6 +148,8 @@
    keyboard->config = NULL;
    keyboard->wnck_screen = NULL;
  
@@ -56,7 +56,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    keyboard->config_timeout_id = 0;
  
    keyboard->group_data = NULL;
-@@ -174,6 +180,133 @@
+@@ -165,6 +171,128 @@
  
  
  
@@ -120,10 +120,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
 +
 +
 +static void
-+xkb_keyboard_layout_changed (XfconfChannel *channel,
-+                             const gchar   *property,
-+                             const GValue  *value,
-+                             XkbKeyboard   *keyboard)
++xkb_keyboard_layout_changed (XkbKeyboard *keyboard)
 +{
 +  if (keyboard->config_timeout_id != 0)
 +    g_source_remove (keyboard->config_timeout_id);
@@ -144,11 +141,11 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
 +  if (keyboard->config_timeout_id != 0)
 +    return;
 +
-+  group = xfconf_channel_get_int (channel, ACTIVE_GROUP, 0);
++  group = G_VALUE_HOLDS_INT (value) ? g_value_get_int (value) : -1;
 +
 +  if (group < 0 || group >= keyboard->group_count)
 +    {
-+      xkb_keyboard_layout_changed (channel, property, value, keyboard);
++      xkb_keyboard_layout_changed (keyboard);
 +      return;
 +    }
 +
@@ -177,9 +174,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
 +
 +  stored = xfconf_channel_get_string_list (keyboard->layout_channel, ACTIVE_GROUP_DEFAULTS);
 +
-+  for (i = 0; stored != NULL && i <= MAX_LAYOUT && g_strcmp0 (stored[i], defaults[i]) == 0; i++);
-+
-+  if (i <= MAX_LAYOUT || stored[i] != NULL)
++  if (stored == NULL || !g_strv_equal ((const gchar * const *) stored, defaults))
 +    xfconf_channel_set_string_list (keyboard->layout_channel, ACTIVE_GROUP_DEFAULTS, defaults);
 +
 +  g_strfreev (stored);
@@ -190,7 +185,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  XkbKeyboard *
  xkb_keyboard_new (XkbXfconf *config)
  {
-@@ -189,6 +322,22 @@
+@@ -180,6 +308,22 @@
    g_object_ref (config);
    keyboard->config = config;
  
@@ -199,10 +194,10 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
 +      keyboard->layout_channel = xfconf_channel_get (LAYOUT_CHANNEL);
 +      xkb_keyboard_update_from_xfconf (keyboard);
 +      xkb_keyboard_publish_group_settings (keyboard);
-+      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_LAYOUT,
-+                        G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
-+      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_VARIANT,
-+                        G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
++      g_signal_connect_swapped (keyboard->layout_channel, "property-changed::" ACTIVE_LAYOUT,
++                                G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
++      g_signal_connect_swapped (keyboard->layout_channel, "property-changed::" ACTIVE_VARIANT,
++                                G_CALLBACK (xkb_keyboard_layout_changed), keyboard);
 +      g_signal_connect (keyboard->layout_channel, "property-changed::" ACTIVE_GROUP,
 +                        G_CALLBACK (xkb_keyboard_group_changed), keyboard);
 +      g_signal_connect_swapped (G_OBJECT (config), "configuration-changed",
@@ -213,16 +208,16 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    keyboard->wnck_screen = wnck_screen_get_default ();
  
    keyboard->engine = xkl_engine_get_instance (gdk_x11_get_default_xdisplay ());
-@@ -229,7 +378,7 @@
+@@ -220,7 +364,7 @@
  {
-   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+   g_return_val_if_fail (XKB_IS_KEYBOARD (keyboard), FALSE);
  
 -  return G_LIKELY (keyboard->engine != NULL);
 +  return G_LIKELY (keyboard->engine != NULL || keyboard->layout_channel != NULL);
  }
  
  
-@@ -298,6 +447,47 @@
+@@ -289,6 +433,47 @@
  
  
  static void
@@ -270,7 +265,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  xkb_keyboard_initialize_xkb_options (XkbKeyboard        *keyboard,
                                       const XklConfigRec *config_rec)
  {
-@@ -306,8 +496,9 @@
+@@ -297,8 +482,9 @@
    gint                val, i;
    gpointer            pval;
    gchar              *imgfilename;
@@ -282,7 +277,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  
    xkb_keyboard_free (keyboard);
  
-@@ -325,9 +516,18 @@
+@@ -316,9 +502,18 @@
    country_indexes = g_hash_table_new (g_str_hash, g_str_equal);
    language_indexes = g_hash_table_new (g_str_hash, g_str_equal);
  
@@ -304,7 +299,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  
    for (i = 0; i < keyboard->group_count; i++)
      {
-@@ -339,16 +539,21 @@
+@@ -330,16 +525,21 @@
        group_data->variant = (config_rec->variants[i] == NULL)
                              ? g_strdup ("") : g_strdup (config_rec->variants[i]);
  
@@ -336,7 +331,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
  
        #define MODIFY_INDEXES(table, name, index) \
          pval = g_hash_table_lookup (table, group_data->name); \
-@@ -374,8 +579,11 @@
+@@ -365,8 +565,11 @@
        g_free (imgfilename);
      }
  
@@ -350,7 +345,7 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    g_hash_table_destroy (country_indexes);
    g_hash_table_destroy (language_indexes);
  }
-@@ -433,6 +641,12 @@
+@@ -424,6 +627,12 @@
  
    xkb_keyboard_free (keyboard);
  
@@ -363,9 +358,9 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    if (keyboard->last_config_rec != NULL)
      g_object_unref (keyboard->last_config_rec);
  
-@@ -461,6 +675,22 @@
+@@ -452,6 +661,16 @@
  {
-   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+   g_return_val_if_fail (XKB_IS_KEYBOARD (keyboard), FALSE);
  
 +  if (keyboard->layout_channel != NULL)
 +    {
@@ -374,21 +369,15 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
 +
 +      xfconf_channel_set_int (keyboard->layout_channel, ACTIVE_GROUP, group);
 +
-+      if (group != keyboard->current_group)
-+        {
-+          keyboard->current_group = group;
-+          g_signal_emit (G_OBJECT (keyboard), xkb_keyboard_signals[STATE_CHANGED], 0, FALSE);
-+        }
-+
 +      return TRUE;
 +    }
 +
    if (G_UNLIKELY (keyboard->engine == NULL || group < 0 || group >= keyboard->group_count))
      return FALSE;
  
-@@ -477,6 +707,10 @@
+@@ -468,6 +687,10 @@
  {
-   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+   g_return_val_if_fail (XKB_IS_KEYBOARD (keyboard), FALSE);
  
 +  if (keyboard->layout_channel != NULL)
 +    return keyboard->group_count > 0
@@ -397,9 +386,9 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    if (G_UNLIKELY (keyboard->engine == NULL))
      return FALSE;
  
-@@ -492,6 +726,11 @@
+@@ -483,6 +706,11 @@
  {
-   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), FALSE);
+   g_return_val_if_fail (XKB_IS_KEYBOARD (keyboard), FALSE);
  
 +  if (keyboard->layout_channel != NULL)
 +    return keyboard->group_count > 0
@@ -409,9 +398,9 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
    if (G_UNLIKELY (keyboard->engine == NULL))
      return FALSE;
  
-@@ -727,6 +966,9 @@
+@@ -718,6 +946,9 @@
  {
-   g_return_val_if_fail (IS_XKB_KEYBOARD (keyboard), 0);
+   g_return_val_if_fail (XKB_IS_KEYBOARD (keyboard), 0);
  
 +  if (keyboard->layout_channel != NULL)
 +    return 4;
@@ -420,10 +409,10 @@ diff -ruN a/panel-plugin/xkb-keyboard.c b/panel-plugin/xkb-keyboard.c
      return 0;
  
 diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
---- a/panel-plugin/xkb-modifier.c	2025-05-20 11:04:26.000000000 +0200
-+++ b/panel-plugin/xkb-modifier.c	2026-12-08 17:48:43.965504995 +0100
-@@ -25,10 +25,13 @@
- #endif
+--- a/panel-plugin/xkb-modifier.c	2026-12-23 13:54:30.000000000 +0100
++++ b/panel-plugin/xkb-modifier.c	2026-12-25 23:26:35.055588679 +0100
+@@ -21,10 +21,13 @@
+  */
  
  #include "xkb-modifier.h"
 +#include "xkb-properties.h"
@@ -434,9 +423,9 @@ diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
  #include <X11/keysym.h>
 +#include <xfconf/xfconf.h>
  
- struct _XkbModifierClass
+ struct _XkbModifier
  {
-@@ -41,6 +44,8 @@
+@@ -32,6 +35,8 @@
  
    gint                 xkb_event_type;
    gboolean             caps_lock_enabled;
@@ -445,7 +434,7 @@ diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
  };
  
  static GdkFilterReturn   xkb_modifier_handle_xevent            (GdkXEvent            *xev,
-@@ -85,6 +90,25 @@
+@@ -76,6 +81,25 @@
  {
    modifier->xkb_event_type = 0;
    modifier->caps_lock_enabled = FALSE;
@@ -471,9 +460,9 @@ diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
  }
  
  
-@@ -101,6 +125,15 @@
+@@ -92,6 +116,15 @@
  
-   modifier = g_object_new (TYPE_XKB_MODIFIER, NULL);
+   modifier = g_object_new (XKB_TYPE_MODIFIER, NULL);
  
 +  if (!GDK_IS_X11_DISPLAY (gdk_display_get_default ()))
 +    {
@@ -487,7 +476,7 @@ diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
    /* obtain xkb_event type and caps lock state */
    display = XOpenDisplay (NULL);
    if (display != NULL)
-@@ -147,6 +180,9 @@
+@@ -138,6 +171,9 @@
  
    gdk_window_remove_filter (NULL, xkb_modifier_handle_xevent, modifier);
  
@@ -498,9 +487,9 @@ diff -ruN a/panel-plugin/xkb-modifier.c b/panel-plugin/xkb-modifier.c
  }
  
 diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
---- a/panel-plugin/xkb-plugin.c	2025-05-20 11:04:26.000000000 +0200
-+++ b/panel-plugin/xkb-plugin.c	2026-12-08 17:48:57.006216561 +0100
-@@ -35,6 +35,7 @@
+--- a/panel-plugin/xkb-plugin.c	2026-12-23 13:54:30.000000000 +0100
++++ b/panel-plugin/xkb-plugin.c	2026-12-25 23:29:09.373990609 +0100
+@@ -31,6 +31,7 @@
  #include <libxfce4ui/libxfce4ui.h>
  #include <librsvg/rsvg.h>
  #include <garcon/garcon.h>
@@ -508,7 +497,15 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
  
  #ifdef HAVE_LIBNOTIFY
  #include <libnotify/notify.h>
-@@ -145,6 +146,15 @@
+@@ -65,7 +66,6 @@
+ #ifdef HAVE_LIBNOTIFY
+   NotifyNotification  *notification;
+ #endif
+-  gboolean             disabled;
+ };
+ 
+ /* ------------------------------------------------------------------ *
+@@ -137,6 +137,15 @@
  
  
  static void
@@ -524,7 +521,7 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
  xkb_plugin_class_init (XkbPluginClass *klass)
  {
    XfcePanelPluginClass *plugin_class;
-@@ -156,6 +166,7 @@
+@@ -148,6 +157,7 @@
    plugin_class->configure_plugin = xkb_plugin_configure_plugin;
    plugin_class->orientation_changed = xkb_plugin_orientation_changed;
    plugin_class->size_changed = xkb_plugin_size_changed;
@@ -532,11 +529,19 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
  }
  
  
-@@ -188,26 +199,6 @@
+@@ -167,7 +177,6 @@
+   notify_init("xfce4-xkb-plugin");
+   plugin->notification = NULL;
+ #endif
+-  plugin->disabled = FALSE;
+ }
  
-   xfce_textdomain (GETTEXT_PACKAGE, LOCALEDIR, "UTF-8");
  
--  /* abort on non X11 environments */
+@@ -183,22 +192,6 @@
+ 
+   xkb_plugin = XKB_PLUGIN (plugin);
+ 
+-  /* disable on non X11 environments */
 -#ifdef GDK_WINDOWING_X11
 -  gboolean x11_windowing = GDK_IS_X11_DISPLAY (gdk_display_get_default ());
 -#else
@@ -544,22 +549,48 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
 -#endif
 -  if (!x11_windowing)
 -    {
--      GtkWidget *dialog = xfce_message_dialog_new (NULL, xfce_panel_plugin_get_display_name (plugin), "dialog-error",
--                                                   _("Unsupported windowing environment"), NULL,
--                                                   _("_OK"), GTK_RESPONSE_OK, NULL);
--      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->free_data = NULL;
--      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->orientation_changed = NULL;
--      XFCE_PANEL_PLUGIN_GET_CLASS (plugin)->size_changed = NULL;
--      gtk_dialog_run (GTK_DIALOG (dialog));
--      gtk_widget_destroy (dialog);
--      xfce_panel_plugin_remove (plugin);
+-      GtkWidget *button = gtk_button_new_from_icon_name ("action-unavailable-symbolic", GTK_ICON_SIZE_BUTTON);
+-      gtk_widget_set_tooltip_text (button, _("Unsupported windowing environment"));
+-      gtk_container_add (GTK_CONTAINER (plugin), button);
+-      gtk_widget_show (button);
+-      xkb_plugin->disabled = TRUE;
 -      return;
 -    }
 -
-   xkb_plugin = XKB_PLUGIN (plugin);
- 
    xkb_plugin->config = xkb_xfconf_new (xfce_panel_plugin_get_property_base (plugin));
-@@ -562,12 +553,11 @@
+ 
+   g_signal_connect_swapped (G_OBJECT (xkb_plugin->config), "notify::" DISPLAY_TYPE,
+@@ -304,9 +297,6 @@
+ {
+   XkbPlugin *xkb_plugin = XKB_PLUGIN (plugin);
+ 
+-  if (xkb_plugin->disabled)
+-    return;
+-
+ #ifdef HAVE_LIBNOTIFY
+   g_clear_object (&xkb_plugin->notification);
+   notify_uninit();
+@@ -336,9 +326,6 @@
+ {
+   XkbPlugin *xkb_plugin = XKB_PLUGIN (plugin);
+ 
+-  if (xkb_plugin->disabled)
+-    return;
+-
+   xkb_dialog_configure_plugin (plugin,
+                                xkb_plugin->config, xkb_plugin->keyboard);
+ }
+@@ -391,9 +378,6 @@
+   gboolean       proportional;
+   XkbDisplayType display_type;
+ 
+-  if (plugin->disabled)
+-    return TRUE;
+-
+   display_type = xkb_xfconf_get_display_type (plugin->config);
+   nrows = xfce_panel_plugin_get_nrows (XFCE_PANEL_PLUGIN (plugin));
+   panel_size /= nrows;
+@@ -555,12 +539,11 @@
  xkb_plugin_refresh_gui (XkbPlugin *plugin)
  {
     GdkDisplay    *display;
@@ -575,7 +606,7 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
  
    display = gdk_display_get_default ();
    if (display)
-@@ -586,7 +576,10 @@
+@@ -579,7 +562,10 @@
    G_GNUC_UNUSED gboolean succeed;
  
    desktop_file = xfce_resource_lookup (XFCE_RESOURCE_DATA,
@@ -588,8 +619,8 @@ diff -ruN a/panel-plugin/xkb-plugin.c b/panel-plugin/xkb-plugin.c
    item = garcon_menu_item_new_for_path (desktop_file);
  
 diff -ruN a/panel-plugin/xkb-properties.h b/panel-plugin/xkb-properties.h
---- a/panel-plugin/xkb-properties.h	2025-05-20 11:04:26.000000000 +0200
-+++ b/panel-plugin/xkb-properties.h	2026-12-08 17:48:43.965567432 +0100
+--- a/panel-plugin/xkb-properties.h	2026-12-23 13:54:30.000000000 +0100
++++ b/panel-plugin/xkb-properties.h	2026-12-25 23:26:35.055657899 +0100
 @@ -40,6 +40,14 @@
  #define LAYOUT3_DEFAULTS            "layout3-defaults"
  #define MAX_LAYOUT                  3
