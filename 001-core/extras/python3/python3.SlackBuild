@@ -43,6 +43,18 @@ build() {
 		--without-ensurepip \
 		py_cv_module__tkinter=disabled \
 		${@:2}
+	cat >> Modules/Setup.local <<-EOF
+		*static*
+		array arraymodule.c
+		_asyncio _asynciomodule.c
+		_bisect _bisectmodule.c
+		_csv _csv.c
+		_heapq _heapqmodule.c
+		_json _json.c
+		_pickle _pickle.c
+		_random _randommodule.c
+		_struct _struct.c
+	EOF
 }
 
 build shared --enable-shared
