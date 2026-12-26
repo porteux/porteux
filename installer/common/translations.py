@@ -423,9 +423,6 @@ TRANSLATIONS = {
         "Dateien werden kopiert ({done} von {total})", "Copie des fichiers ({done} sur {total})",
         "Copia dei file ({done} di {total})", "Копирование файлов ({done} из {total})",
         "正在复制文件（{done} / {total}）", "ファイルをコピー中（{done} / {total}）"),
-    "Setting permissions": (
-        "Ajustando permissões", "Ajustando permisos", "Berechtigungen werden gesetzt", "Réglage des permissions",
-        "Impostazione dei permessi", "Настройка прав доступа", "正在设置权限", "権限を設定中"),
     "Saving the PorteuX partition ID in the initrd": (
         "Salvando o ID da partição do PorteuX no initrd", "Guardando el ID de la partición de PorteuX en el initrd",
         "PorteuX-Partitions-ID wird im initrd gespeichert",

@@ -30,8 +30,6 @@ try:
 except (ValueError, ImportError):
     signal_add = GLib.unix_signal_add
 
-GUEST_UID = 1000
-GUEST_GID = 100
 REQUIRED_TOOLS = ["sfdisk", "lsblk", "losetup", "blkid", "findmnt", "blockdev", "mount", "umount", "zstd"]
 FAT32_MKFS = [["mkfs.fat", "-F", "32"], ["mkfs.vfat", "-F", "32"]]
 FORMATS = {
@@ -41,7 +39,6 @@ FORMATS = {
     "vfat": ("c", [cmd + ["-n", DATA_LABEL.upper()] for cmd in FAT32_MKFS]),
 }
 DATA_FS_TYPES = {"ext2", "ext3", "ext4", "xfs", "vfat", "exfat", "ntfs"}
-LINUX_FS_TYPES = {"ext2", "ext3", "ext4", "xfs"}
 SYSTEM_PATHS = ("/", "/usr", "/home", "/boot", "/boot/efi")
 
 
@@ -518,13 +515,6 @@ class LinuxInstaller(Installer):
             with contextlib.suppress(OSError):
                 os.rmdir(target)
 
-    def set_guest_owner(self, path):
-        for root, dirs, files in os.walk(path):
-            os.chown(root, GUEST_UID, GUEST_GID)
-            os.chmod(root, 0o755)
-            for name in files:
-                os.chown(os.path.join(root, name), GUEST_UID, GUEST_GID)
-
     def install_extlinux(self, boot_mnt, work):
         extlinux = "extlinux.x64" if os.uname().machine == "x86_64" else "extlinux.x32"
         tools = extract_makeself(os.path.join(self.source, "boot/porteux-installer-for-linux.run"),
@@ -580,9 +570,6 @@ class LinuxInstaller(Installer):
         self.move_old_files(boot_mnt, data_mnt)
 
         self.copy_files([boot_mnt, data_mnt], 0.08, 0.9)
-        if plan["data_fs"] in LINUX_FS_TYPES:
-            self.status(0.9, tr("Setting permissions"))
-            self.set_guest_owner(os.path.join(data_mnt, "porteux"))
 
         self.status(0.92, tr("Saving the PorteuX partition ID in the initrd"))
         self.update_initrd(os.path.join(boot_mnt, self.layout["boot_dir"], "initrd.zst"), uuid)

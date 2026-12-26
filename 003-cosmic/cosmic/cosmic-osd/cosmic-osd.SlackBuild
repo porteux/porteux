@@ -18,6 +18,7 @@ VERSION=$(download_master_from_github pop-os $PRGNAM) || exit 1
 cd $PRGNAM-master || exit 1
 
 RUSTFLAGS="${RUSTFLAGS/-Clto=fat/}"
+export POLKIT_AGENT_HELPER_1=/usr/lib/polkit-1/polkit-agent-helper-1
 
 rm -f rust-toolchain*
 just build-release --target x86_64-unknown-linux-gnu

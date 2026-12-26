@@ -247,7 +247,7 @@ sh install/doinst.sh > /dev/null 2>&1 || { echo "Failed to install kernel firmwa
 mkdir -p ${MODULE_PATH}/lib/firmware/intel > /dev/null 2>&1
 cp lib/firmware/intel/ibt* ${MODULE_PATH}/lib/firmware/intel
 
-for runtime_firmware in lib/firmware/qca lib/firmware/brcm/*.hcd lib/firmware/cirrus lib/firmware/intel/ish; do
+for runtime_firmware in lib/firmware/qca lib/firmware/brcm/*.hcd lib/firmware/cirrus lib/firmware/intel/ish lib/firmware/ath11k/QCA2066/hw2.1/*.bin lib/firmware/ath11k/QCA6698AQ/hw2.1/*.bin lib/firmware/ath12k/QCC2072/hw1.0/*.bin; do
 	cp -ru --parents "$runtime_firmware" ${MODULE_PATH} > /dev/null 2>&1
 done
 
@@ -266,6 +266,7 @@ for firmware in $firmwares; do
 		fi
 	done <<< "$target_files"
 done
+rm -rf ${MODULE_PATH}/lib/firmware/ath11k/QCN9074 ${MODULE_PATH}/lib/firmware/ath12k/QCN9274
 
 cd $MODULE_PATH || exit 1
 

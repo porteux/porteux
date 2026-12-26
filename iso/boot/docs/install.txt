@@ -86,9 +86,8 @@ copied.
 ~~~~~~~~~~
 
 1) If your media storage is formatted with a Linux filesystem (e.g. EXT4
-or XFS), make sure that '/porteux' folder is owned by your current
-user (e.g., 'guest') before the first boot. Otherwise, changes will not be
-automatically saved.
+or XFS), keep '/porteux' folder and everything in it owned by root. A
+user who can write to it can get root access on the next boot.
 
 2) If your media storage is formatted with a Windows filesystem (e.g. FAT
 or NTFS), changes you make to your system will not be automatically saved.
