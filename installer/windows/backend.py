@@ -7,18 +7,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
+import _winapi
 
 from common.core import (APP_DIR, BOOT_LABEL, BOOT_SIZE_MIB, BOOT_START_SECTOR, DATA_LABEL, FROZEN, GRUB, MIB,
-                         InstallError, environment_languages, grub_boot_code, old_file_flags, set_language,
-                         space_checks, tr)
+                         InstallError, copy_sizes, environment_languages, grub_boot_code, old_file_flags,
+                         set_language, space_checks, tr)
 from common.ui import Installer
 from gi.repository import GLib, Gtk
 
 CREATE_NO_WINDOW = 0x08000000
 ZSTD = os.path.join(sys._MEIPASS, "zstd.exe") if FROZEN else shutil.which("zstd") or ""
-WINDOWS_FS = {"FAT32": "vfat", "FAT": "vfat", "exFAT": "exfat", "NTFS": "ntfs"}
+MKE2FS = os.path.join(sys._MEIPASS, "mke2fs.exe") if FROZEN else shutil.which("mke2fs") or ""
+WINDOWS_FS = {"FAT32": "vfat", "FAT": "vfat", "exFAT": "exfat", "NTFS": "ntfs", "ext4": "ext4"}
 FORMATS = {"vfat": ("FAT32", "FAT32", DATA_LABEL.upper()), "exfat": ("exFAT", "IFS", DATA_LABEL),
-           "ntfs": ("NTFS", "IFS", DATA_LABEL)}
+           "ntfs": ("NTFS", "IFS", DATA_LABEL), "ext4": ("ext4", "IFS", DATA_LABEL)}
 LINUX_MBR_TYPE = 0x83
 FAT32_MAX_BYTES = 32 * 1024 * MIB
 SERIAL_OFFSETS = {"FAT32": 67, "FAT": 39, "exFAT": 100}
@@ -74,7 +78,8 @@ elseif ($style -ne 'MBR') { Set-Disk -Number $number -PartitionStyle MBR }
 $boot = New-Partition -DiskNumber $number -Offset $offset -Size $bootSize -MbrType FAT32 -IsActive
 $data = New-Partition -DiskNumber $number -UseMaximumSize -MbrType $dataType
 Format-Volume -Partition $boot -FileSystem FAT32 -NewFileSystemLabel $bootLabel -Force -Confirm:$false | Out-Null
-Format-Volume -Partition $data -FileSystem $dataFs -NewFileSystemLabel $dataLabel -Force -Confirm:$false | Out-Null
+if ($dataFs -eq 'ext4') { Set-Partition -InputObject $data -MbrType $linuxType }
+else { Format-Volume -Partition $data -FileSystem $dataFs -NewFileSystemLabel $dataLabel -Force -Confirm:$false | Out-Null }
 """
 MOUNT_PARTITION = """
 $partition = Get-Partition -DiskNumber $number -PartitionNumber $partitionNumber
@@ -84,6 +89,11 @@ if ($letter) { $letter + ':\\' } else { Add-PartitionAccessPath -InputObject $pa
 UNMOUNT_PARTITION = "Remove-PartitionAccessPath -DiskNumber $number -PartitionNumber $partitionNumber -AccessPath $folder"
 FLUSH_DISK = "Get-Partition -DiskNumber $number | Get-Volume -ErrorAction SilentlyContinue | Write-VolumeCache"
 UPDATE_DISK = "Update-Disk -Number $number"
+
+
+class IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_ulonglong) for name in ("reads", "writes", "others", "read_bytes", "write_bytes",
+                                                         "other_bytes")]
 
 
 def ps_value(value):
@@ -136,6 +146,10 @@ def disk_number(path):
 
 def disk_device(number):
     return rf"\\.\PhysicalDrive{number}"
+
+
+def partition_device(number, partition):
+    return rf"\\?\GLOBALROOT\Device\Harddisk{number}\Partition{partition}"
 
 
 def disk_info(number, log=None):
@@ -191,7 +205,7 @@ class WindowsInstaller(Installer):
                 if not found]
 
     def fs_missing_tool(self, fs):
-        return None if fs["id"] in FORMATS else "Linux"
+        return "mke2fs" if fs["id"] == "ext4" and not os.path.isfile(MKE2FS) else None
 
     def fs_problem(self, fs, disk):
         if fs["id"] == "vfat" and disk["size"] - BOOT_START_SECTOR * 512 - BOOT_SIZE_MIB * MIB > FAT32_MAX_BYTES:
@@ -312,12 +326,43 @@ class WindowsInstaller(Installer):
         data_fs, mbr_type, label = FORMATS[fs["id"]]
         self.status(0.02, tr("Creating partitions"))
         powershell(FORMAT_DISK, self.log, number=number, offset=BOOT_START_SECTOR * 512, bootSize=BOOT_SIZE_MIB * MIB,
-                   dataType=mbr_type, bootLabel=BOOT_LABEL, dataFs=data_fs, dataLabel=label)
+                   dataType=mbr_type, linuxType=LINUX_MBR_TYPE, bootLabel=BOOT_LABEL, dataFs=data_fs, dataLabel=label)
         parts = disk_info(number, self.log)["parts"]
         if len(parts) != 2 or parts[0]["offset"] != BOOT_START_SECTOR * 512 or parts[0]["size"] != BOOT_SIZE_MIB * MIB:
             raise InstallError(tr("The new partitions didn't show up. Unplug and plug the drive, then try again."))
         boot, data = parts
         return make_plan(boot, dict(data, fs=data_fs))
+
+    def create_ext4(self, number, partition, start, end):
+        stage = tempfile.mkdtemp(prefix="porteux-ext4-")
+        try:
+            for kind, dest, rel, _ in self.items:
+                if dest != 1 or rel.count(os.sep) > 1:
+                    continue
+                src, dst = os.path.join(self.source, rel), os.path.join(stage, rel)
+                if rel.count(os.sep) == 0:
+                    os.mkdir(dst)
+                elif kind == "dir":
+                    _winapi.CreateJunction(src, dst)
+                else:
+                    shutil.copyfile(src, dst)
+            data_uuid = str(uuid.uuid4())
+            args = [MKE2FS, "-F", "-q", "-t", "ext4", "-L", DATA_LABEL, "-U", data_uuid, "-d", stage,
+                    partition_device(number, partition)]
+            self.log("$ " + subprocess.list2cmdline(args))
+            total = copy_sizes(self.items)[1] or 1
+            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=self.log_file, stderr=subprocess.STDOUT,
+                                    **self.process_options())
+            counters = IoCounters()
+            while proc.poll() is None:
+                time.sleep(0.5)
+                ctypes.windll.kernel32.GetProcessIoCounters(ctypes.c_void_p(int(proc._handle)), ctypes.byref(counters))
+                self.copy_progress(start, end, min(counters.read_bytes, total), total)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        if proc.returncode:
+            raise InstallError(tr("'{cmd}' failed with exit code {code}.", cmd="mke2fs", code=proc.returncode))
+        return data_uuid
 
     def write_boot_code(self, number, boot_offset):
         with open(disk_device(number), "r+b", buffering=0) as dev:
@@ -341,19 +386,22 @@ class WindowsInstaller(Installer):
             powershell(LOG_DISK, self.log, number=number)
         if fs:
             plan = self.format_disk(disk, fs)
-
-        uuid = volume_uuid(number, plan["data_offset"], plan["data_type"])
-        self.log(f"UUID of {plan['data']}: {uuid}")
+        ext4 = fs is not None and fs["id"] == "ext4"
+        if ext4:
+            data_uuid = self.create_ext4(number, plan["data_number"], 0.08, 0.86)
+        else:
+            data_uuid = volume_uuid(number, plan["data_offset"], plan["data_type"])
+        self.log(f"UUID of {plan['data']}: {data_uuid}")
 
         boot_mnt = self.mount(number, plan["number"], plan["boot"])
-        data_mnt = boot_mnt if plan["data_number"] == plan["number"] else \
+        data_mnt = boot_mnt if ext4 or plan["data_number"] == plan["number"] else \
             self.mount(number, plan["data_number"], plan["data"])
         self.move_old_files(boot_mnt, data_mnt)
 
-        self.copy_files([boot_mnt, data_mnt], 0.08, 0.9)
+        self.copy_files([boot_mnt, None if ext4 else data_mnt], 0.86 if ext4 else 0.08, 0.9)
 
         self.status(0.92, tr("Saving the PorteuX partition ID in the initrd"))
-        self.update_initrd(os.path.join(boot_mnt, self.layout["boot_dir"], "initrd.zst"), uuid)
+        self.update_initrd(os.path.join(boot_mnt, self.layout["boot_dir"], "initrd.zst"), data_uuid)
 
         self.status(0.96, tr("Writing remaining data to the drive"))
         powershell(FLUSH_DISK, self.log, number=number)

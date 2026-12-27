@@ -2,12 +2,13 @@
 
 MSYS2_MIRROR="https://repo.msys2.org/mingw/ucrt64"
 PACKAGE_PREFIX="mingw-w64-ucrt-x86_64-"
-PACKAGES="python python-gobject gtk3 adwaita-icon-theme pyinstaller zstd"
+PACKAGES="python python-gobject gtk3 adwaita-icon-theme pyinstaller zstd crt headers winpthreads compiler-rt"
+E2FSPROGS_VERSION="1.47.4"
 
 SCRIPT_PATH="$(dirname "$(readlink -f "$0")")"
 INSTALLER_PATH="$(dirname "$SCRIPT_PATH")"
 
-for tool in curl tar zstd python3 wine wineserver; do
+for tool in curl tar zstd python3 wine wineserver clang ld.lld llvm-ar llvm-ranlib make patch; do
 	command -v $tool > /dev/null 2>&1 || { echo "Required tool not found: $tool"; exit 1; }
 done
 
@@ -57,6 +58,22 @@ for file in $files; do
 done
 echo
 
+echo "Building mke2fs..."
+SYSROOT="$BUILD_PATH/root/ucrt64"
+RESOURCE_DIR=$(ls -d "$SYSROOT"/lib/clang/* | tail -1)
+curl -fsSL --retry 5 --retry-all-errors "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$E2FSPROGS_VERSION/e2fsprogs-$E2FSPROGS_VERSION.tar.xz" | tar -xJ || { echo "Failed to download e2fsprogs."; exit 1; }
+cd e2fsprogs-$E2FSPROGS_VERSION || exit 1
+patch -p1 < "$SCRIPT_PATH/e2fsprogs-windows.patch" > /dev/null || { echo "Failed to patch e2fsprogs."; exit 1; }
+./configure --host=x86_64-w64-mingw32 AR=llvm-ar RANLIB=llvm-ranlib CFLAGS="-O2 -D_FILE_OFFSET_BITS=64" LDFLAGS="-static" \
+	CC="clang --target=x86_64-w64-mingw32 --sysroot=$SYSROOT -resource-dir=$RESOURCE_DIR -isystem $(clang -print-resource-dir)/include -rtlib=compiler-rt -fuse-ld=lld" \
+	--disable-nls --disable-fuse2fs --without-libarchive --disable-tdb --disable-debugfs --disable-imager --disable-resizer \
+	--disable-defrag --disable-e2initrd-helper --disable-uuidd --disable-elf-shlibs > ../e2fsprogs.log 2>&1 || { echo "Failed to configure e2fsprogs (see e2fsprogs.log)."; exit 1; }
+for dir in lib/et lib/ext2fs lib/e2p lib/uuid lib/blkid lib/support; do
+	make -j$(nproc) -C $dir >> ../e2fsprogs.log 2>&1 || { tail -20 ../e2fsprogs.log; echo "Failed to build $dir."; exit 1; }
+done
+make -j$(nproc) -C misc mke2fs >> ../e2fsprogs.log 2>&1 || { tail -20 ../e2fsprogs.log; echo "Failed to build mke2fs."; exit 1; }
+cd "$BUILD_PATH" || exit 1
+
 python3 - "$INSTALLER_PATH/common/icon.svg" icon.ico <<'EOF' || { echo "Failed to create the icon."; exit 1; }
 import struct, sys
 import gi
@@ -77,7 +94,7 @@ cat > porteux-installer.spec <<EOF
 a = Analysis(
     ["Z:$INSTALLER_PATH/windows/startup.py"],
     pathex=["Z:$INSTALLER_PATH"],
-    binaries=[("Z:$BUILD_PATH/root/ucrt64/bin/zstd.exe", ".")],
+    binaries=[("Z:$BUILD_PATH/root/ucrt64/bin/zstd.exe", "."), ("Z:$BUILD_PATH/e2fsprogs-$E2FSPROGS_VERSION/misc/mke2fs.exe", ".")],
     excludes=["linux"],
     hooksconfig={"gi": {"icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US", "pt_BR", "es", "de", "fr", "it", "ru", "zh_CN", "ja"], "module-versions": {"Gtk": "3.0"}}},
 )

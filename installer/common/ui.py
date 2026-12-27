@@ -662,11 +662,16 @@ class Installer(Gtk.Window):
         self.show_progress(fraction, text)
         self.log(f"== {text}")
 
+    def copy_progress(self, start, end, done, total):
+        self.status(start + (end - start) * done / total,
+                    tr("Copying files ({done} of {total})", done=GLib.format_size(done), total=GLib.format_size(total)))
+
     def copy_files(self, roots, start, end):
-        total = sum(copy_sizes(self.items)) or 1
+        items = [item for item in self.items if roots[item[1]]]
+        total = sum(size for *_, size in items) or 1
         done = 0
         shown = 0
-        for kind, dest, rel, _ in self.items:
+        for kind, dest, rel, _ in items:
             src = os.path.join(self.source, rel)
             dst = os.path.join(roots[dest], rel)
             if kind == "dir":
@@ -678,9 +683,7 @@ class Installer(Gtk.Window):
                     done += len(chunk)
                     if done - shown > total / 200:
                         shown = done
-                        self.status(start + (end - start) * done / total,
-                                    tr("Copying files ({done} of {total})", done=GLib.format_size(done),
-                                       total=GLib.format_size(total)))
+                        self.copy_progress(start, end, done, total)
                 fout.flush()
                 os.fsync(fout.fileno())
 
