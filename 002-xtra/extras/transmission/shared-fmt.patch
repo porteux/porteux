@@ -1,0 +1,21 @@
+Build fmt once inside libtransmission and export it, so the
+binaries stop carrying their own copy of it.
+
+--- a/cmake/FindFmt.cmake
++++ b/cmake/FindFmt.cmake
+@@ -23,4 +23,4 @@
+ target_compile_definitions(fmt::fmt-header-only
+     INTERFACE
+         $<IF:$<VERSION_GREATER_EQUAL:${${CMAKE_FIND_PACKAGE_NAME}_VERSION},11.2.0>,FMT_USE_EXCEPTIONS,FMT_EXCEPTIONS>=0
+-        FMT_HEADER_ONLY=1)
++        FMT_SHARED)
+--- a/libtransmission/CMakeLists.txt
++++ b/libtransmission/CMakeLists.txt
+@@ -21,6 +21,7 @@
+ 
+ target_sources(${TR_NAME}
+     PRIVATE
++        ${TR_THIRD_PARTY_SOURCE_DIR}/fmt/src/format.cc
+         announce-list.cc
+         announce-list.h
+         announcer-common.h

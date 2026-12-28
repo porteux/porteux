@@ -20,16 +20,17 @@ VERSION=${info#* }
 tar xf $PRGNAM-$VERSION.tar.?z*
 cd $PRGNAM-$VERSION
 
-patch -p1 < $CWD/fix-crash-on-download-complete.patch
-patch -p1 < $CWD/limit-peer-upload-buffers.patch
-patch -p1 < $CWD/shared-libtransmission.patch
+for i in $CWD/*.patch; do
+	patch -p1 < "$i"
+done
 
+LDFLAGS="$LLDFLAGS" \
 cmake -B build -S . \
 	-G Ninja \
-	-DCMAKE_AR=/usr/bin/gcc-ar \
-	-DCMAKE_RANLIB=/usr/bin/gcc-ranlib \
-	-DCMAKE_C_FLAGS="${GCC_CFLAGS} -fPIC" \
-	-DCMAKE_CXX_FLAGS="${GCC_CXXFLAGS}" \
+	-DCMAKE_C_COMPILER=clang \
+	-DCMAKE_CXX_COMPILER=clang++ \
+	-DCMAKE_C_FLAGS="${CLANG_CFLAGS} -fPIC" \
+	-DCMAKE_CXX_FLAGS="${CLANG_CXXFLAGS}" \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DCMAKE_INSTALL_PREFIX=/usr \
