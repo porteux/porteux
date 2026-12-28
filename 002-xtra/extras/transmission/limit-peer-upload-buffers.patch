@@ -1,0 +1,58 @@
+Cap each peer upload buffer at 256 KiB, refill it as soon as data is sent,
+and free it once empty and oversized. Fixes RAM growing to hundreds of MB.
+
+--- a/libtransmission/peer-io.cc	2026-12-08 00:35:54.000000000 +0100
++++ b/libtransmission/peer-io.cc	2026-12-28 02:49:43.480757700 +0100
+@@ -66,9 +66,10 @@
+     // the 3 is an arbitrary number of blocks;
+     // the .5 is to leave room for protocol messages
+     static auto constexpr Floor = static_cast<uint64_t>(tr_block_info::BlockSize * 3.5);
++    static auto constexpr Ceiling = uint64_t{ 256U * 1024U };
+ 
+     auto const current_speed = io->get_piece_speed(now, TR_UP);
+-    return std::max(Floor, current_speed.base_quantity() * PeriodSecs);
++    return std::clamp(current_speed.base_quantity() * PeriodSecs, Floor, Ceiling);
+ }
+ } // namespace
+ 
+@@ -335,6 +336,11 @@
+         did_write_wrapper(n_written);
+     }
+ 
++    if (std::empty(buf))
++    {
++        buf.release_if_larger(2U * get_desired_output_buffer_size(this, tr_time_msec()));
++    }
++
+     return n_written;
+ }
+ 
+--- a/libtransmission/peer-msgs.cc	2026-12-08 00:35:54.000000000 +0100
++++ b/libtransmission/peer-msgs.cc	2026-12-28 03:11:30.821867900 +0100
+@@ -1807,6 +1807,7 @@
+         msgs->peer_info->set_latest_piece_data_time(tr_time());
+         msgs->publish(tr_peer_event::SentPieceData(bytes_written));
+         msgs->bytes_sent_to_peer.add(tr_time(), bytes_written);
++        msgs->fill_output_buffer(tr_time(), tr_time_msec());
+     }
+ }
+ 
+--- a/libtransmission/tr-buffer.h	2026-12-08 00:35:54.000000000 +0100
++++ b/libtransmission/tr-buffer.h	2026-12-28 02:17:42.031595800 +0100
+@@ -318,6 +318,16 @@
+         end_pos_ += n_bytes;
+     }
+ 
++    void release_if_larger(size_t n_bytes)
++    {
++        if (begin_pos_ == end_pos_ && std::size(buf_) > n_bytes)
++        {
++            buf_.clear();
++            buf_.shrink_to_fit();
++            begin_pos_ = end_pos_ = 0U;
++        }
++    }
++
+ private:
+     small::vector<value_type, N, std::allocator<value_type>, std::true_type, size_t, GrowthFactor> buf_ = {};
+     size_t begin_pos_ = {};

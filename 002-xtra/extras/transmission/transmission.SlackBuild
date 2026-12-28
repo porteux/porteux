@@ -21,6 +21,8 @@ tar xf $PRGNAM-$VERSION.tar.?z*
 cd $PRGNAM-$VERSION
 
 patch -p1 < $CWD/fix-crash-on-download-complete.patch
+patch -p1 < $CWD/limit-peer-upload-buffers.patch
+patch -p1 < $CWD/shared-libtransmission.patch
 
 cmake -B build -S . \
 	-G Ninja \
@@ -29,6 +31,7 @@ cmake -B build -S . \
 	-DCMAKE_C_FLAGS="${GCC_CFLAGS} -fPIC" \
 	-DCMAKE_CXX_FLAGS="${GCC_CXXFLAGS}" \
 	-DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DCMAKE_INSTALL_PREFIX=/usr \
 	-DCMAKE_INSTALL_LIBDIR=lib${SYSTEM_BITS} \
 	-DRUN_CLANG_TIDY=OFF \
