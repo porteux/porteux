@@ -42,11 +42,10 @@ fi
 
 if [ ${ONLY_HEADERS:-no} = "yes" ]; then
 	export MODULE_PATH="$PORTEUX_BUILDER_PATH/05-devel"
-	mkdir -p $MODULE_PATH/packages > /dev/null 2>&1
 else
 	rm -fr "${MODULE_PATH:?MODULE_PATH is unset}"
-	mkdir -p $MODULE_PATH/packages > /dev/null 2>&1
 fi
+mkdir -p $MODULE_PATH/packages > /dev/null 2>&1
 
 ### download packages from slackware repository
 
@@ -112,33 +111,6 @@ cp ${SCRIPT_PATH}/${SYSTEM_BITS}bit.config ${MODULE_PATH}/linux-${KERNEL_VERSION
 
 cd $MODULE_PATH/linux-${KERNEL_VERSION} || exit 1
 
-if [ ${AUFS:-no} = "yes" ]; then
-	echo "Downloading aufs..."
-	git clone https://github.com/sfjro/aufs-standalone ${MODULE_PATH}/aufs_sources > /dev/null 2>&1 || { echo "Failed to download aufs."; exit 1; }
-	git -C ${MODULE_PATH}/aufs_sources checkout origin/aufs${KERNEL_MAJOR_VERSION}.${KERNEL_MINOR_VERSION}.${KERNEL_PATCH_VERSION} > /dev/null 2>&1 || git -C ${MODULE_PATH}/aufs_sources checkout origin/aufs${KERNEL_MAJOR_VERSION}.${KERNEL_MINOR_VERSION} > /dev/null 2>&1 || git -C ${MODULE_PATH}/aufs_sources checkout origin/aufs${KERNEL_MAJOR_VERSION}.x-rcN > /dev/null 2>&1 || { echo "Failed to download AUFS for this kernel version."; exit 1; }
-
-	cp ../aufs_sources/include/uapi/linux/aufs_type.h include/uapi/linux
-
-	if [ ${ONLY_HEADERS:-no} != "yes" ]; then
-		echo "Patching kernel with aufs..."
-		rm ../aufs_sources/tmpfs-idr.patch # this patch isn't useful
-		cp -r ../aufs_sources/fs .
-		for i in ../aufs_sources/*.patch; do
-			patch -N -p1 < "$i" > /dev/null 2>&1 || { echo "Failed to add aufs patch '${i}'."; exit 1; }
-		done
-	fi
-	rm -fr ../aufs_sources
-else
-	echo "Downloading aufs-ng..."
-	git clone --depth 1 https://github.com/fulalas/aufs-ng fs/aufs-ng > /dev/null 2>&1 || { echo "Failed to download aufs-ng."; exit 1; }
-	grep -q 'source "fs/aufs-ng/Kconfig"' fs/Kconfig || sed -i '/source "fs\/overlayfs\/Kconfig"/a source "fs/aufs-ng/Kconfig"' fs/Kconfig
-	grep -q 'source "fs/aufs-ng/Kconfig"' fs/Kconfig || { echo "Failed to register fs/aufs-ng/Kconfig: anchor line not found in fs/Kconfig."; exit 1; }
-	grep -q 'CONFIG_AUFSNG_FS' fs/Makefile || sed -i '/obj-\$(CONFIG_OVERLAY_FS)\s*+= overlayfs\//a obj-$(CONFIG_AUFSNG_FS)\t+= aufs-ng/' fs/Makefile
-	grep -q 'CONFIG_AUFSNG_FS' fs/Makefile || { echo "Failed to register fs/aufs-ng in fs/Makefile: anchor line not found."; exit 1; }
-	sed -i '/^CONFIG_AUFSNG_FS/d' .config
-	echo "CONFIG_AUFSNG_FS=y" >> .config
-fi
-
 echo "Building kernel headers..."
 current_package=kernel-headers
 KERNEL_SOURCE=${MODULE_PATH}/linux-${KERNEL_VERSION} sh ${SCRIPT_PATH}/extras/${current_package}/${current_package}.SlackBuild || exit 1
@@ -152,12 +124,14 @@ fi
 mkdir -p ${PORTEUX_BUILDER_PATH}/05-devel/packages
 mv ${MODULE_PATH}/packages/${current_package}*.txz ${PORTEUX_BUILDER_PATH}/05-devel/packages
 
-cd $MODULE_PATH/linux-${KERNEL_VERSION} || exit 1
-
-if [ ${GCC:-no} = "yes" ]; then
-	echo "Patching dead code elimination support..."
-	patch -N -p1 < ${SCRIPT_PATH}/0001-dead-code-elimination.patch > /dev/null 2>&1 || { echo "Failed to apply dead code elimination patch."; exit 1; }
-fi
+echo "Downloading aufs-ng..."
+git clone --depth 1 https://github.com/fulalas/aufs-ng fs/aufs-ng > /dev/null 2>&1 || { echo "Failed to download aufs-ng."; exit 1; }
+grep -q 'source "fs/aufs-ng/Kconfig"' fs/Kconfig || sed -i '/source "fs\/overlayfs\/Kconfig"/a source "fs/aufs-ng/Kconfig"' fs/Kconfig
+grep -q 'source "fs/aufs-ng/Kconfig"' fs/Kconfig || { echo "Failed to register fs/aufs-ng/Kconfig: anchor line not found in fs/Kconfig."; exit 1; }
+grep -q 'CONFIG_AUFSNG_FS' fs/Makefile || sed -i '/obj-\$(CONFIG_OVERLAY_FS)\s*+= overlayfs\//a obj-$(CONFIG_AUFSNG_FS)\t+= aufs-ng/' fs/Makefile
+grep -q 'CONFIG_AUFSNG_FS' fs/Makefile || { echo "Failed to register fs/aufs-ng in fs/Makefile: anchor line not found."; exit 1; }
+sed -i '/^CONFIG_AUFSNG_FS/d' .config
+echo "CONFIG_AUFSNG_FS=y" >> .config
 
 if [ ${GCC:-no} != "yes" ]; then
 	echo "Patching AutoFDO for full LTO..."
@@ -183,31 +157,9 @@ patch -N -p1 < ${SCRIPT_PATH}/0008-ntfs-retry-writeback-cluster-allocation-on-EN
 echo "Patching ntfs deletion of Win32 names without DOS name..."
 patch -N -p1 < ${SCRIPT_PATH}/0009-ntfs-delete-win32-names-without-dos-name.patch > /dev/null 2>&1 || { echo "Failed to apply ntfs Win32 name deletion patch."; exit 1; }
 
-echo "Patching missing firmware..."
-# fixed in 7.2.x but let's keep the fix for compatibility with old kernels just in case
-if [ "$KERNEL_MAJOR_VERSION" -lt 7 ] || { [ "$KERNEL_MAJOR_VERSION" -eq 7 ] && [ "$KERNEL_MINOR_VERSION" -le 1 ]; }; then
-	# since 6.17.x the kernel is asking for firmware versions that are still not available
-	sed -i "s|IWL_FW_AND_PNVM(IWL_SO_A_GF_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_SO_A_GF_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|IWL_FW_AND_PNVM(IWL_TY_A_GF_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_TY_A_GF_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|#define IWL_MA_A_GF_A_FW_PRE.*|#define IWL_MA_A_GF_A_FW_PRE\t\t\"iwlwifi-ma-b0-gf-a0\"|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|IWL_FW_AND_PNVM(IWL_MA_A_GF_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_MA_A_GF_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|IWL_FW_AND_PNVM(IWL_MA_B_GF_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_MA_B_GF_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|#define IWL_MA_A_GF4_A_FW_PRE.*|#define IWL_MA_A_GF4_A_FW_PRE\t\t\"iwlwifi-ma-b0-gf4-a0\"|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|IWL_FW_AND_PNVM(IWL_MA_A_GF4_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_MA_A_GF4_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|IWL_FW_AND_PNVM(IWL_MA_B_GF4_A_FW_PRE, IWL_GF_UCODE_API_MAX)|IWL_FW_AND_PNVM(IWL_MA_B_GF4_A_FW_PRE, 89)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-gf.c
-	sed -i "s|#define IWL_HR_UCODE_API_MAX.*|#define IWL_HR_UCODE_API_MAX	89|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-	sed -i "s|#define IWL_HR_UCODE_API_MIN.*|#define IWL_HR_UCODE_API_MIN	77|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-	sed -i "s|IWL_QU_B_HR_B_MODULE_FIRMWARE(IWL_HR_UCODE_API_MAX)|IWL_QU_B_HR_B_MODULE_FIRMWARE(77)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-	sed -i "s|IWL_QU_C_HR_B_MODULE_FIRMWARE(IWL_HR_UCODE_API_MAX)|IWL_QU_C_HR_B_MODULE_FIRMWARE(77)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-	sed -i "s|IWL_QUZ_A_HR_B_MODULE_FIRMWARE(IWL_HR_UCODE_API_MAX)|IWL_QUZ_A_HR_B_MODULE_FIRMWARE(77)|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-fi
-
 # redirect a0 -> b0: kernel still declares bz-a0-hr-b0, but only bz-b0-hr-b0 firmware was ever shipped
 sed -i "s|#define IWL_BZ_A_HR_B_FW_PRE.*|#define IWL_BZ_A_HR_B_FW_PRE\t\t\"iwlwifi-bz-b0-hr-b0\"|g" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
 sed -i "s|MODULE_FIRMWARE(IWL_BZ_A_HR_B_MODULE_FIRMWARE(IWL_HR_UCODE_API_MAX));|IWL_FW_AND_PNVM(IWL_BZ_A_HR_B_FW_PRE, IWL_HR_UCODE_API_MAX);|" drivers/net/wireless/intel/iwlwifi/cfg/rf-hr.c
-
-# rtw89 RTW89_FW_CMD_OFLD_SRC_OTHER is 4, which doesn't fit the 2-bit src field, and -O3 turns the silent truncation into a build error
-sed -i "s|le32_encode_bits(cmd->src, RTW89_H2C_CMD_OFLD_W0_SRC)|le32_encode_bits(cmd->src \& RTW89_H2C_CMD_OFLD_W0_SRC, RTW89_H2C_CMD_OFLD_W0_SRC)|" drivers/net/wireless/realtek/rtw89/fw.c
 
 echo "Building vmlinuz (this may take a while)..."
 sed -i "s|select DEBUG_KERNEL||g" init/Kconfig # this allows CONFIG_DEBUG_KERNEL to be disabled
@@ -222,8 +174,10 @@ if [ ${GCC:-no} != "yes" ]; then
 	fi
 	make ${EXTRA_FLAGS} olddefconfig > /dev/null 2>&1 || { echo "Failed to update kernel config."; exit 1; }
 fi
+
 make -j${NUMBER_THREADS} LDFLAGS_MODULE="$LINK_PARAMS" KCFLAGS="$BUILD_PARAMS" ${EXTRA_FLAGS} || { echo "Failed to build kernel."; exit 1; }
 cp -f arch/x86/boot/bzImage $MODULE_PATH/vmlinuz
+
 if [ ${AFDO:-yes} = "train" ]; then
 	cp -f vmlinux ${SCRIPT_PATH}/vmlinux-fdo-train || { echo "Failed to keep vmlinux for training."; exit 1; }
 fi
