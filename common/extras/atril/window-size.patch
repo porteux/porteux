@@ -1,0 +1,225 @@
+Use the last normal window size and maximized state for documents without a saved size,
+instead of scaling the last window by page size. Ignore maximized, tiled and fullscreen sizes.
+
+diff --git a/data/org.mate.Atril.gschema.xml b/data/org.mate.Atril.gschema.xml
+index c15c855..faa2fbb 100644
+--- a/data/org.mate.Atril.gschema.xml
++++ b/data/org.mate.Atril.gschema.xml
+@@ -52,10 +52,15 @@
+       <summary>Show side pane</summary>
+       <description>Whether to show the side pane.</description>
+     </key>
+-    <key name="window-ratio" type="(dd)">
+-      <default>(0., 0.)</default>
+-      <summary>Default window size ratio</summary>
+-      <description>The default width and height ratio of the window.</description>
++    <key name="window-size" type="(ii)">
++      <default>(0, 0)</default>
++      <summary>Default window size</summary>
++      <description>The width and height of the last window that was not maximized, tiled or fullscreen.</description>
++    </key>
++    <key name="window-maximized" type="b">
++      <default>false</default>
++      <summary>Default window maximized state</summary>
++      <description>Whether the last window was maximized.</description>
+     </key>
+     <key name="sizing-mode" enum="org.mate.Atril.SizingMode">
+       <default>'fit-width'</default>
+diff --git a/shell/ev-window.c b/shell/ev-window.c
+index 8594c5e..cac0263 100644
+--- a/shell/ev-window.c
++++ b/shell/ev-window.c
+@@ -1360,39 +1360,12 @@ setup_model_from_metadata (EvWindow *window)
+ 	}
+ }
+ 
+-static void
+-monitor_get_dimesions (EvWindow *ev_window,
+-		       gint     *width,
+-		       gint     *height)
+-{
+-	GdkDisplay  *display;
+-	GdkWindow   *gdk_window;
+-	GdkMonitor  *monitor;
+-	GdkRectangle geometry;
+-
+-	*width = 0;
+-	*height = 0;
+-
+-	display = gtk_widget_get_display (GTK_WIDGET (ev_window));
+-	gdk_window = gtk_widget_get_window (GTK_WIDGET (ev_window));
+-
+-	if (gdk_window) {
+-		monitor = gdk_display_get_monitor_at_window (display,
+-							     gdk_window);
+-		gdk_monitor_get_workarea (monitor, &geometry);
+-		*width = geometry.width;
+-		*height = geometry.height;
+-	}
+-}
+-
+ static void
+ setup_document_from_metadata (EvWindow *window)
+ {
+ 	gint    n_pages;
+ 	gint    width;
+ 	gint    height;
+-	gdouble width_ratio;
+-	gdouble height_ratio;
+ 
+ 	if (!window->priv->metadata)
+ 		return;
+@@ -1411,66 +1384,40 @@ setup_document_from_metadata (EvWindow *window)
+ 
+ 	if (n_pages == 1)
+ 		ev_document_model_set_dual_page (window->priv->model, FALSE);
+-
+-	g_settings_get (window->priv->default_settings, "window-ratio", "(dd)", &width_ratio, &height_ratio);
+-	if (width_ratio > 0. && height_ratio > 0.) {
+-		gdouble    document_width;
+-		gdouble    document_height;
+-		gint       request_width;
+-		gint       request_height;
+-		gint       monitor_width;
+-		gint       monitor_height;
+-
+-		ev_document_get_max_page_size (window->priv->document,
+-					       &document_width, &document_height);
+-
+-		request_width = (gint)(width_ratio * document_width + 0.5);
+-		request_height = (gint)(height_ratio * document_height + 0.5);
+-
+-		monitor_get_dimesions (window, &monitor_width, &monitor_height);
+-		if (monitor_width > 0 && monitor_height > 0) {
+-			request_width = MIN (request_width, monitor_width);
+-			request_height = MIN (request_height, monitor_height);
+-		}
+-
+-		if (request_width > 0 && request_height > 0) {
+-			gtk_window_resize (GTK_WINDOW (window),
+-					   request_width,
+-					   request_height);
+-		}
+-	}
+ }
+ 
+ static void
+ setup_size_from_metadata (EvWindow *window)
+ {
+-	gint     width;
+-	gint     height;
+-	gboolean maximized;
+-	gint     x;
+-	gint     y;
+-
+-	if (!window->priv->metadata)
+-		return;
+-
+-	if (ev_metadata_get_boolean (window->priv->metadata, "window_maximized", &maximized)) {
+-		if (maximized) {
+-			gtk_window_maximize (GTK_WINDOW (window));
+-			return;
+-		} else {
+-			gtk_window_unmaximize (GTK_WINDOW (window));
+-		}
++	EvMetadata *metadata = window->priv->metadata;
++	gint        width;
++	gint        height;
++	gboolean    maximized;
++	gint        x;
++	gint        y;
++
++	if (metadata &&
++	    ev_metadata_get_int (metadata, "window_width", &width) &&
++	    ev_metadata_get_int (metadata, "window_height", &height)) {
++		if (ev_metadata_get_int (metadata, "window_x", &x) &&
++		    ev_metadata_get_int (metadata, "window_y", &y))
++			gtk_window_move (GTK_WINDOW (window), x, y);
++		if (!ev_metadata_get_boolean (metadata, "window_maximized", &maximized))
++			maximized = gtk_window_is_maximized (GTK_WINDOW (window));
++	} else {
++		g_settings_get (window->priv->default_settings, "window-size", "(ii)", &width, &height);
++		if (!metadata || !ev_metadata_get_boolean (metadata, "window_maximized", &maximized))
++			maximized = g_settings_get_boolean (window->priv->default_settings, "window-maximized");
+ 	}
+ 
+-	if (ev_metadata_get_int (window->priv->metadata, "window_x", &x) &&
+-	    ev_metadata_get_int (window->priv->metadata, "window_y", &y)) {
+-		gtk_window_move (GTK_WINDOW (window), x, y);
+-	}
++	if (!maximized)
++		gtk_window_unmaximize (GTK_WINDOW (window));
+ 
+-        if (ev_metadata_get_int (window->priv->metadata, "window_width", &width) &&
+-	    ev_metadata_get_int (window->priv->metadata, "window_height", &height)) {
++	if (width > 0 && height > 0)
+ 		gtk_window_resize (GTK_WINDOW (window), width, height);
+-	}
++
++	if (maximized)
++		gtk_window_maximize (GTK_WINDOW (window));
+ }
+ 
+ static void
+@@ -7079,11 +7026,14 @@ sidebar_page_main_widget_update_cb (GObject *ev_sidebar_page,
+ static gboolean
+ window_state_event_cb (EvWindow *window, GdkEventWindowState *event, gpointer dummy)
+ {
+-	if (!(event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN)) {
++	if ((event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) &&
++	    !(event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) &&
++	    !ev_window_is_empty (window)) {
+ 		gboolean maximized;
+ 
+ 		maximized = event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED;
+-		if (window->priv->metadata && !ev_window_is_empty (window))
++		g_settings_set_boolean (window->priv->default_settings, "window-maximized", maximized);
++		if (window->priv->metadata)
+ 			ev_metadata_set_boolean (window->priv->metadata, "window_maximized", maximized);
+ 	}
+ 
+@@ -7094,26 +7044,29 @@ static gboolean
+ window_configure_event_cb (EvWindow *window, GdkEventConfigure *event, gpointer dummy)
+ {
+ 	GdkWindowState state;
+-	gdouble document_width, document_height;
+ 
+-	if (!window->priv->metadata)
++	if (!window->priv->document)
+ 		return FALSE;
+ 
+ 	state = gdk_window_get_state (gtk_widget_get_window (GTK_WIDGET (window)));
+ 
+-	if (!(state & GDK_WINDOW_STATE_FULLSCREEN)) {
+-		if (window->priv->document) {
+-			ev_document_get_max_page_size (window->priv->document,
+-						       &document_width, &document_height);
+-			g_settings_set (window->priv->default_settings, "window-ratio", "(dd)",
+-					(double)event->width / document_width,
+-					(double)event->height / document_height);
+-
+-			ev_metadata_set_int (window->priv->metadata, "window_x", event->x);
+-			ev_metadata_set_int (window->priv->metadata, "window_y", event->y);
+-			ev_metadata_set_int (window->priv->metadata, "window_width", event->width);
+-			ev_metadata_set_int (window->priv->metadata, "window_height", event->height);
+-		}
++	if (state & (GDK_WINDOW_STATE_FULLSCREEN |
++		     GDK_WINDOW_STATE_MAXIMIZED |
++		     GDK_WINDOW_STATE_TILED |
++		     GDK_WINDOW_STATE_TOP_TILED |
++		     GDK_WINDOW_STATE_RIGHT_TILED |
++		     GDK_WINDOW_STATE_BOTTOM_TILED |
++		     GDK_WINDOW_STATE_LEFT_TILED))
++		return FALSE;
++
++	g_settings_set (window->priv->default_settings, "window-size", "(ii)",
++			event->width, event->height);
++
++	if (window->priv->metadata) {
++		ev_metadata_set_int (window->priv->metadata, "window_x", event->x);
++		ev_metadata_set_int (window->priv->metadata, "window_y", event->y);
++		ev_metadata_set_int (window->priv->metadata, "window_width", event->width);
++		ev_metadata_set_int (window->priv->metadata, "window_height", event->height);
+ 	}
+ 
+ 	return FALSE;
