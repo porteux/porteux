@@ -56,10 +56,11 @@ fi
 ### set compiler and linker
 
 if [ ${GCC:-no} != "yes" ]; then
-	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1; }
-	rm $MODULE_PATH/packages/libxml2*.txz > /dev/null 2>&1
-	[ ! -f /usr/bin/clang ] && { installpkg $MODULE_PATH/packages/llvm*.txz || exit 1; }
-	rm $MODULE_PATH/packages/llvm*.txz > /dev/null 2>&1
+	if [ ! -f /usr/bin/clang ] && [ ${ONLY_HEADERS:-no} != "yes" ]; then
+		installpkg $MODULE_PATH/packages/libxml2*.txz || exit 1
+		installpkg $MODULE_PATH/packages/llvm*.txz || exit 1
+		rm $MODULE_PATH/packages/libxml2*.txz $MODULE_PATH/packages/llvm*.txz
+	fi
 
 	COMPILER="Clang"
 	EXTRA_FLAGS="CC=clang LLVM=1 LLVM_IAS=1"
